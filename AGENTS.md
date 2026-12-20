@@ -1,0 +1,368 @@
+# AGENTS.md — Transport Assistant
+
+Instructions for anyone (human or AI) changing this project. Read this first.
+**Never downgrade a package and never reintroduce legacy syntax.** If you
+upgrade a package, update the table below in the same change.
+
+## Project at a glance
+
+Transport Assistant is a client-only operations MVP for a fictional bus and
+shuttle operator, **Northline Transit**. It has four modules: Dashboard,
+Dispatch Board, Fleet & Drivers, and Incidents & Handover. All state lives in
+the browser (`localStorage`) and starts from realistic demo data anchored to
+the current date. There is no backend, no router (page state lives in
+`src/App.tsx`), and no test framework.
+
+## Stack — exact versions
+
+Verified against `npm view <pkg> version` on **2026-12-20**. `package.json` uses
+caret ranges on these same versions; the installed versions are:
+
+| Package | Version | Role |
+| --- | --- | --- |
+| `react` | 19.3.1 | UI runtime |
+| `react-dom` | 19.3.1 | DOM renderer |
+| `lucide-react` | 1.94.0 | Icon set (named imports only) |
+| `vite` | 8.4.4 | Dev server and build |
+| `@vitejs/plugin-react` | 6.3.1 | React Fast Refresh / JSX transform |
+| `tailwindcss` | 4.3.5 | Styling engine (CSS-first config) |
+| `@tailwindcss/vite` | 4.3.5 | Tailwind v4 Vite plugin |
+| `typescript` | 7.1.2 | Type checking (`tsc -b`) |
+| `@types/react` | 19.3.4 | React types |
+| `@types/react-dom` | 19.3.0 | React DOM types |
+| `@types/node` | 26.6.12 | Node types (for `vite.config.ts`) |
+| `oxlint` | 1.98.0 | Linter (`npm run lint`) |
+
+Tooling used to build and verify: **Node.js 26.15.1 LTS (Lithium)**, **npm
+11.21.3**. Vite 8 requires Node `^20.19.0 || >=22.12.0` (also declared in
+`package.json#engines`).
+
+### Upgrading
+
+1. Run `npm view <pkg> version` for each package.
+2. Install explicitly: `npm install <pkg>@latest` /
+   `npm install -D <pkg>@latest`.
+3. Run `npm run build` and `npm run lint` — both must pass with zero errors and
+   zero warnings.
+4. Update the version table above.
+
+## Non-negotiable conventions
+
+### Tailwind CSS v4 (CSS-first)
+
+- `vite.config.ts` registers `tailwindcss()` from `@tailwindcss/vite` next to
+  `react()`. Do not replace it with PostCSS.
+- `src/index.css` starts with `@import "tailwindcss";`. Design tokens live in
+  `@theme` there (`--color-brand-50…950`, `--shadow-card`, `--shadow-pop`,
+  `--animate-fade-in`, `--animate-rise`, `--font-sans`).
+- **Never create `tailwind.config.js` or `postcss.config.js`.** Theme changes go
+  in `@theme`; custom utilities go in `@utility`.
+- Use v4 utility names only:
+  - gradients: `bg-linear-to-r`, `bg-linear-to-br` (not `bg-gradient-to-*`)
+  - shrink/grow: `shrink-0`, `grow` (not `flex-shrink-*`, `flex-grow-*`)
+  - shadows: `shadow-xs`, `shadow-sm`, `shadow-card`, `shadow-pop`
+  - focus outline reset: `outline-hidden` (not `outline-none`)
+  - rings: `ring-*` / `inset-ring-*` (not `ring-inset`)
+  - opacity: slash syntax `bg-white/10` (not `bg-opacity-*`)
+  - size shorthand: `size-4`, `size-9`; dynamic spacing like `size-4.5` is valid
+  - radii: `rounded-xs`, `rounded-sm`, `rounded-2xl` follow the v4 scale
+- Use semantic `brand-*` colours and the shared `Tone` system
+  (`slate | blue | green | amber | red | violet | teal | critical`) rather than
+  inventing one-off colours.
+
+### React 19
+
+- Function components only. `ref` is a regular prop — **never use `forwardRef`**.
+- No `defaultProps`, legacy lifecycles, or class components.
+- Shared store state is read with `useSyncExternalStore` (see
+  `src/lib/store.ts`); derive values with `useMemo` instead of syncing state.
+- Modals render through `createPortal` into `document.body` and manage focus,
+  Escape-to-close and scroll locking in `Modal` (`src/components/ui.tsx`).
+- Keep hooks at the top level and obey `react/rules-of-hooks`.
+
+### TypeScript 7 (strict)
+
+- `tsconfig.app.json` keeps `strict`, `noUncheckedIndexedAccess`,
+  `noUnusedLocals`, `noUnusedParameters`, `erasableSyntaxOnly`,
+  `verbatimModuleSyntax` and `noFallthroughCasesInSwitch`.
+- No `enum`, `namespace` or constructor parameter properties (`erasableSyntaxOnly`).
+- Type-only imports must use `import type` / inline `type` specifiers.
+- Target/lib is ES2023 — `toSorted`, `replaceAll` etc. are available.
+- `npm run build` runs `tsc -b && vite build`; `npm run typecheck` runs `tsc -b`.
+  Never leave type errors or unused imports behind.
+
+### Lint
+
+- `npm run lint` runs `oxlint` with `.oxlintrc.json`.
+- Component files (`src/components/ui.tsx`, pages) must only export components
+  (Fast Refresh rule). Put plain helpers in `src/lib/*` — e.g. `cx` lives in
+  `src/lib/cx.ts` and is imported, not re-exported from `ui.tsx`.
+
+## Architecture map
+
+```
+start-app.bat              Windows launcher (portable Node on PATH + npm.cmd run dev)
+src/
+  main.tsx                 createRoot + StrictMode
+  App.tsx                  page state ('dashboard' | 'dispatch' | 'fleet' | 'incidents'),
+                           quick New trip modal and N keyboard shortcut
+  index.css                Tailwind v4 entry, @theme tokens, base/component layers
+  types.ts                 domain types + const arrays (TRIP_STATUSES, …) and Tone
+  data/seed.ts             createSeedData() — demo data anchored to today
+  lib/
+    date.ts                local-date helpers + en-GB formatting
+    csv.ts                 buildCsv / downloadCsv / parseCsv / downloadCsvTemplate
+                           (BOM, CRLF, injection guard, RFC 4180 parser)
+    csvImport.ts           CSV import headers/templates, domain row validation,
+                           duplicate detection and preview models
+    backup.ts              backup JSON build/parse/validate/download, last-backup
+                           metadata store (`useBackupMeta`)
+    handover.ts            buildHandoverSummary() plain-text shift report
+    clipboard.ts           copyTextToClipboard() with execCommand fallback
+    insights.ts            tone maps, expiryInfo, getDocumentAlerts,
+                           getUnresolvedIncidents, sortTrips, incidentRef, …
+    store.ts               localStorage-backed external store + all mutations
+    cx.ts                  class name joiner
+  components/
+    Layout.tsx             sidebar (lg+) / sticky tab header (mobile), backup
+                           export/import + confirm dialogs, reset flow
+    TripFormModal.tsx      shared Add/Edit trip form modal
+    CsvImportModal.tsx     reusable CSV picker + preview + confirm modal
+    ui.tsx                 Badge, Button, InlineStatusSelect, PageHeader, Modal,
+                           ConfirmDialog, EmptyState, Card
+    Form.tsx               Input, Select, Textarea, Field, FormAlert
+  pages/
+    Dashboard.tsx          today's counts, today's schedule, alert panel
+    DispatchBoard.tsx      trips table/cards, search, filters, CSV export/import
+    FleetDrivers.tsx       vehicles & drivers tabs, modals, CSV import per tab
+    IncidentsHandover.tsx  incident log + CSV, shift handover composer and
+                           Copy handover summary
+```
+
+### Data and persistence rules
+
+- Domain shapes live in `src/types.ts`; status/category option lists are `as const`
+  arrays exported from there (e.g. `TRIP_STATUSES`). Do not duplicate literals.
+- Persistence key: `transport-assistant:data:v1` (constant `STORAGE_KEY` in
+  `src/lib/store.ts`). One JSON blob holds `{ version, trips, vehicles, drivers,
+  incidents, handovers }`. `DATA_VERSION` is in `src/data/seed.ts`.
+- If you change the seed shape or stored schema, bump `DATA_VERSION` and the
+  key suffix together so stale browser data is replaced by fresh seed data.
+- All writes go through store actions (`addTrip`, `updateTrip`, `deleteTrip`,
+  `setTripStatus`, `addVehicle`, …, `addHandover`, `resetDemoData`,
+  `replaceAppData`, `importTrips` / `importVehicles` / `importDrivers`). Each
+  action derives the next immutable state, persists it, then notifies
+  subscribers. Components never write to `localStorage` directly.
+- Backup metadata is the only other persisted value: `lastBackupAt` lives under
+  `transport-assistant:backup-meta:v1`, owned by `src/lib/backup.ts`
+  (`useBackupMeta` / `markBackupExported`), never inside the main data blob.
+- Importing a backup must first pass `parseBackup()` in `src/lib/backup.ts`
+  (marker `application: 'transport-assistant'`, `kind: 'backup'`, matching
+  `DATA_VERSION`, field/enum/date validation and duplicate ID/code/plate checks).
+  Only after explicit confirmation may `replaceAppData()` run. Invalid files show
+  a friendly error and must never modify existing state.
+- Backup file shape: `{ application, kind, version, exportedAt, trips, vehicles,
+  drivers, incidents, handovers, routeTemplates, fuelLogs, maintenanceItems,
+  routineTasks, routineChecksByDate }`, filename
+  `transport-assistant-backup-YYYY-MM-DD.json` (the `exportedAt` is an ISO
+  timestamp; domain dates in the payload stay local strings).
+- Bulk CSV import actions never overwrite existing records: `importTrips`
+  assigns the next free code when a requested one is taken, `importVehicles`
+  skips existing plates (case-insensitive, stored uppercased), `importDrivers`
+  generates ids. Validate and preview rows before calling them.
+- All import UIs go through `CsvImportModal` (`src/components/CsvImportModal.tsx`):
+  choose file → preview valid/invalid/duplicates → confirm adds only valid rows
+  via `importTrips` / `importVehicles` / `importDrivers`, then shows a transient
+  `role="status"` notice.
+- File reading is client-only (`file.text()`, 2 MB cap); unsupported or malformed
+  files show an inline error and leave data untouched.
+- Deleting a vehicle or driver unlinks it from trips and incidents instead of
+  deleting those records. Deleting a trip unlinks incidents that referenced it.
+- Setting an incident to `Resolved` stamps `resolvedAt` (local
+  `YYYY-MM-DDTHH:mm`); moving it back clears `resolvedAt`.
+- Dates are **local** strings: `YYYY-MM-DD` for dates, `HH:MM` for times,
+  `YYYY-MM-DDTHH:mm` for timestamps. Never use `toISOString()` for domain dates
+  (timezone shifts break "today").
+- Seed data must stay relative to today using `shiftedISO(days)` and
+  `shiftedDateTime(days, hours, minutes)`. "Reset demo data" calls
+  `createSeedData()` again so the demo is re-anchored to the current date.
+- Demo set sizes to keep in mind for tests/examples: 11 trips (8 today), 8
+  vehicles, 8 drivers, 6 incidents (4 unresolved), 3 handover notes, 3 route
+  templates, 10 fuel logs, 6 maintenance items, 6 routine tasks.
+
+### Second-wave daily-workflow upgrade (items 1–11)
+
+This section documents the second-phase upgrade completed on 2026-12-20, adding
+daily-workflow features to the existing Transport Assistant MVP.
+
+#### Item 1 — Driver/Vehicle Conflict Warning
+
+- **New field**: `Trip.endTime?` (optional; defaults to 2 hours for overlap checks).
+- **Implementation**: `findAssignmentConflicts()` in `src/lib/trips.ts` checks
+  whether the selected driver or vehicle is on another active (non-Completed)
+  trip overlapping the same date/time. Conflict appears as a non-blocking
+  warning banner in the Trip Form modal, naming the conflicting Trip ID and
+  time. Users can confirm to override.
+- **Files changed**: `src/lib/trips.ts`, `src/components/TripFormModal.tsx`.
+
+#### Item 2 — Auto-overdue Highlighting
+
+- **Active trips overdue**: `Scheduled` trips whose date/time has passed, and
+  `In Transit` trips whose expected end time has passed. `getOverdueTrips()`
+  in `src/lib/trips.ts` computes this; overdue trips get a red `Overdue` badge
+  on Dispatch Board rows/cards and in the Dashboard alert group.
+- **Overdue filter**: Dispatch Board has an "Overdue" toggle button that shows
+  only overdue trips; count displays in the results header.
+- **Dashboard**: Overdue trips appear in a dedicated "Overdue trips" Alert Group
+  with navigation to the Dispatch Board.
+- **Files changed**: `src/lib/trips.ts`, `src/pages/DispatchBoard.tsx`,
+  `src/pages/Dashboard.tsx`.
+
+#### Item 3 — One-click Dispatch Message per Trip
+
+- **Copy message button**: Per trip row/card in Dispatch Board and Dashboard.
+  Uses `buildDispatchMessage()` from `src/lib/trips.ts` to generate a
+  plain-text WhatsApp/SMS format with: Trip ID, date/time, pickup/drop-off
+  route, vehicle plate/type, driver name, notes. Brief "Copied!" state.
+- **Fallback modal**: If Clipboard API + execCommand both fail, a read-only
+  textarea modal lets users select-all and copy manually.
+- **Files changed**: `src/lib/trips.ts`, `src/lib/clipboard.ts`,
+  `src/pages/DispatchBoard.tsx`, `src/pages/Dashboard.tsx`.
+
+#### Item 4 — Route Templates Manager
+
+- **Save/edit/delete**: "Route Templates" manager modal (`RouteTemplatesModal.tsx`)
+  with name, From, To, default start/end time, default vehicle type, default
+  notes. CRUD via store actions `addRouteTemplate`/`updateRouteTemplate`/`deleteRouteTemplate`.
+- **"From template" picker**: In the New Trip / Edit Trip modal, a "From template"
+  select pre-fills the form in one click from saved templates, matching vehicle
+  type.
+- **"Save as template"**: When creating or editing a trip, users can save the
+  current route/time/notes as a new template.
+- **Files changed**: `src/components/RouteTemplatesModal.tsx`,
+  `src/components/TripFormModal.tsx`, `src/pages/DispatchBoard.tsx`,
+  `src/pages/App.tsx`.
+
+#### Item 5 — Paperwork / POD Checklist per Trip
+
+- **Trip.documents**: `Waybill`, `Gate pass`, `Signed POD`, `Invoice` booleans,
+  default `false`. Displayed as a `2/4 docs` progress badge on rows/cards.
+- **Quick toggles**: In the Trip Form modal, checkboxes for each document type.
+- **Completed-missing-paperwork warning**: When a trip's status is `Completed`
+  and any document is unchecked, a subtle amber warning badge appears.
+- **Files changed**: `src/lib/tripDocs.ts`, `src/components/TripFormModal.tsx`,
+  `src/pages/DispatchBoard.tsx`, `src/pages/Dashboard.tsx`.
+
+#### Item 6 — Fuel & Mileage Log
+
+- **New "Fuel" tab** in Fleet & Drivers section. Enriched fuel logs showing:
+  Date, Vehicle, Odometer (km), Liters, Total Cost, Station/Notes.
+- **Distance since previous refuel**: For the same vehicle, computed from
+  consecutive odometer readings.
+- **Average L/100 km and cost/km**: Shown when ≥2 odometer entries exist for a
+  vehicle (via `computeVehicleFuelStats()` / `enrichFuelLogs()`).
+- **High-consumption warning badge**: Entries >25% above the vehicle's average
+  L/100 km get an amber TriangleAlert badge.
+- **Vehicle filter** and **CSV export** (`downloadCsv('fuel-log-YYYY-MM-DD', ...)`).
+- **Add/edit/delete** FuelFormModal with live preview of distance/L/100km/cost.
+- **Files changed**: `src/lib/fuel.ts`, `src/components/FleetLogModals.tsx`,
+  `src/pages/FleetDrivers.tsx`, `src/pages/DispatchBoard.tsx`.
+
+#### Item 7 — Maintenance Reminders
+
+- **New "Maintenance" tab** in Fleet & Drivers. Service types:
+  `Oil change`, `Tires`, `Brakes`, `Inspection`, `Other`. Optional Due Date,
+  optional Due Odometer km, Status (`Upcoming`, `Overdue`, `Done`, `Due soon`).
+- **Auto-compute Overdue/Due soon**: Within 30 days of due date OR within 1,000 km
+  of the vehicle's latest fuel-log odometer. Uses `maintenanceInfo()` and
+  `getMaintenanceAlerts()` from `src/lib/maintenance.ts`.
+- **Dashboard alerts**: Overdue and due-soon items surface in the Dashboard
+  "Maintenance" Alert Group with navigation to the Fleet page.
+- **Add/edit/delete** MaintenanceFormModal with optional dueOdometer.
+- **Files changed**: `src/lib/maintenance.ts`, `src/components/FleetLogModals.tsx`,
+  `src/pages/FleetDrivers.tsx`, `src/pages/Dashboard.tsx`.
+
+#### Item 8 — Daily Routine Checklist
+
+- **Dashboard card**: "Daily routine" card showing progress (checked/{total})
+  with a progress bar. Tasks reset automatically when the calendar date changes
+  (while remembering which tasks were checked on previous days).
+- **Seed defaults**: Morning vehicle check, Confirm driver attendance, Check
+  overdue trips, Follow up open incidents, Export JSON backup, Send shift
+  handover summary.
+- **Add/delete/check tasks**: Users can add new tasks, check them off, and
+  delete them. Per-date check state is stored in `routineChecksByDate`.
+- **Files changed**: `src/lib/store.ts`, `src/lib/insights.ts`,
+  `src/pages/Dashboard.tsx`.
+
+#### Item 9 — Printable Daily Dispatch Sheet
+
+- **"Print sheet" button** on Dispatch Board and Dashboard opens a
+  `window.print()`-friendly one-page layout.
+- **Print styles** (`@media print` in `src/index.css`): hides `.app-shell`,
+  sidebar, nav, and buttons; shows `.print-sheet` in A4 format with today's
+  date, summary counts, today's dispatch table (with Docs column), open
+  incidents, and handover notes.
+- **PrintSheet component** (`src/components/PrintSheet.tsx`) renders a hidden
+  article element with `.print-sheet hidden print:block` that becomes visible
+  only during printing.
+- **Files changed**: `src/components/PrintSheet.tsx`, `src/index.css`,
+  `src/App.tsx`.
+
+#### Item 10 — Backup/Data-Safety Compatibility
+
+- **New collections in backup**: `routeTemplates`, `fuelLogs`, `maintenanceItems`,
+  `routineTasks`, `routineChecksByDate` added to `BackupFile` interface and
+  `createBackupFile()`.
+- **parseBackup backward compatibility**: Accepts old v1 backups missing new
+  collections/fields and defaults them (empty arrays, empty objects).
+- **Trip endTime/documents**: Validated optionaly; old backups without these
+  fields backfill with `''` / `emptyTripDocuments()`.
+- **normalizeAppData**: Backfills missing collections (`routeTemplates: []`,
+  `fuelLogs: []`, `maintenanceItems: []`, `routineTasks: DEFAULT_ROUTINE_TASKS`,
+  `routineChecksByDate: {}`) for legacy data.
+- **Reset demo data** re-anchors everything to current date via `createSeedData()`.
+- **Files changed**: `src/data/seed.ts`, `src/lib/store.ts`,
+  `src/lib/backup.ts`, `src/lib/backup.ts`.
+
+#### Item 11 — Verification + Docs
+
+- **Build**: `npm run build` passes with zero errors/warnings (`tsc -b &&
+  vite build`).
+- **Lint**: `npm run lint` passes with zero warnings (oxlint).
+- **Legacy syntax scan**: No `forwardRef`, `bg-gradient-to-`, `outline-none`,
+  `tailwind.config`, or `postcss.config` found in source.
+- **E2E tests**: All 58 cdp-verify tests pass, including updated Dashboard
+  alerts badge expectation (22 = 9 document + 4 open incidents + 5 overdue
+  trips + 4 maintenance alerts). All 72 cdp-upgrade-verify tests pass, including
+  backup restore with new collections, CSV import, and mobile 390px overflow
+  sanity.
+- **AGENTS.md and README.md**: Updated to document all new features, schema
+  compatibility, tabs, print sheet, and routine checklist.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Vite dev server at http://localhost:5173 |
+| `npm run build` | `tsc -b && vite build` (must pass cleanly) |
+| `npm run typecheck` | `tsc -b` only |
+| `npm run lint` | `oxlint` (must pass with no warnings) |
+| `npm run preview` | Serve the production build locally |
+| `start-app.bat` | Windows one-click dev launcher (portable Node at `C:\Users\hp\tools\node-v26.15.1-win-x64`, runs `npm.cmd run dev`, pauses on error) |
+
+## Before finishing any change
+
+1. `npm run build` and `npm run lint` pass with zero errors/warnings.
+2. Check both desktop (sidebar, tables) and mobile (<640px, cards, sticky header)
+   layouts; no horizontal overflow at 390px width.
+3. No deprecated/legacy syntax was introduced (search for `forwardRef`,
+   `bg-gradient-to-`, `outline-none`, `tailwind.config`, `postcss.config`).
+4. If you added a package, it was installed `@latest`, its version is recorded
+   above, and it is actually used.
+5. For backup/import/copy/shortcut changes, exercise the flows end-to-end:
+   backup export → invalid JSON rejected (data unchanged) → valid restore with
+   confirmation; CSV template → preview (valid/invalid/duplicate reasons) →
+   confirm; handover copy plus clipboard-failure fallback; quick New trip and
+   `N` shortcut guard while typing.
+6. Second-wave upgrade items 1–11 are all verified and passing.

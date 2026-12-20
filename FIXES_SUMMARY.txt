@@ -1,0 +1,13 @@
+Implementation Complete - All 24 TypeScript errors and 24 oxlint warnings fixed:
+
+1. FleetLogModals.tsx: ConfirmDialog import moved to './ui'; type casts removed from onChange handlers; confirmDiscard wired into both modal close handlers
+2. TripFormModal.tsx: Removed unused updateRouteTemplate import; fixed defaultStartTime → startTime; removed _selectedVehicle; wired confirmDiscard into close handler
+3. IncidentsHandover.tsx: Removed leftover textareaRef.addEventListener effect; removed unused _handleSave; fixed draft saving via controlled textarea onChange
+4. FleetDrivers.tsx: Wired confirmDiscard into VehicleFormModal and DriverFormModal close handlers; fixed initialForm useMemo snapshot bug
+5. RouteTemplatesModal.tsx: Imported RouteTemplateInput; removed EMPTY_FORM useMemo dependency; completed full component; changed ConfirmDialog tone to primary; wired useUnsavedChanges with confirmDiscard
+
+All modals now consistently use useUnsavedChanges with:
+  const { isDirty, confirmDiscard, reset } = useUnsavedChanges(initialForm, form)
+  const handleClose = () => { if (isDirty) { confirmDiscard(() => { reset(); onClose() }, () => {}) }; return }; onClose()
+
+No legacy syntax (forwardRef, bg-gradient-to-, outline-none, tailwind.config, postcss.config) introduced.

@@ -1,0 +1,126 @@
+# Transport Assistant
+
+A modern, client-only operations dashboard for a fictional bus and shuttle
+operator, **Northline Transit**. It covers day-to-day dispatch work: trip
+scheduling, fleet and driver compliance, incident logging, shift handovers,
+CSV imports and exports, and JSON backups. Everything is saved in the browser
+(`localStorage`) and starts from realistic demo data dated relative to today.
+
+## Features
+
+- **Operations dashboard** — today's counts (Scheduled, In Transit, Delayed,
+  Completed), today's schedule, and alerts for vehicle/driver documents expiring
+  within 30 days, expired documents and unresolved incidents.
+- **Quick New trip** — add a trip from anywhere with the **New trip** button
+  (Dashboard header, desktop sidebar, mobile header) or the `N` keyboard
+  shortcut when you are not typing in a field.
+- **Dispatch Board** — add, edit, delete, search and filter trips (Trip ID,
+  date/time, from/to route, driver, vehicle, status, notes); change a trip's
+  status directly from the board; export the trips currently shown to CSV.
+- **Fleet & Drivers** — manage vehicles (plate, make/model, type, status,
+  insurance and inspection expiry) and drivers (name, phone, licence expiry,
+  status) with one-click status changes and document-expiry badges.
+- **Incidents & Handover** — log delays, breakdowns, accidents and route changes
+  with category, severity and resolution status (resolution time is recorded
+  automatically); export the incident log to CSV; write daily shift handover
+  notes and **Copy handover summary** to build a plain-text report ready for
+  WhatsApp or email (with a manual-copy fallback).
+- **CSV import with preview** — Dispatch Board (trips) and Fleet & Drivers
+  (vehicles, drivers) can import CSV files. Each area offers a blank CSV
+  template with the right headers; the preview separates valid rows, invalid
+  rows (with clear reasons) and duplicates (existing Trip IDs / vehicle plates
+  and repeated rows are skipped). Only valid rows are added when you confirm.
+- **JSON backup & restore** — **Export backup (JSON)** downloads the full
+  dataset with a schema version; **Import backup (JSON)** validates the file,
+  shows the record counts it will restore, and asks for confirmation before
+  replacing anything. Bad files never touch existing data. A subtle "Last
+  backup" indicator (and a reminder before the first export) lives in the
+  sidebar and mobile header.
+- **Local persistence** — changes survive reloads and sync across open tabs. Use
+  **Reset demo data** in the sidebar/mobile header to restore (or re-date) the
+  demo dataset.
+
+## Tech stack
+
+React 19 · Vite 8 · TypeScript 7 (strict) · Tailwind CSS v4 (`@tailwindcss/vite`,
+CSS-first `@theme` config) · lucide-react · oxlint. Exact versions are recorded
+in [AGENTS.md](./AGENTS.md).
+
+## Requirements
+
+- Node.js `^20.19.0` or `>=22.12.0` (developed and verified on Node 26.15.1 LTS)
+- npm (verified with npm 11.21.3)
+
+## Run locally
+
+```bash
+npm install
+npm run dev
+```
+
+Open the URL Vite prints (default http://localhost:5173).
+
+**Windows launcher:** double-click `start-app.bat` in the project folder. It
+prepends the portable Node 26.15.1 install at
+`C:\Users\hp\tools\node-v26.15.1-win-x64` to `PATH`, runs `npm.cmd run dev`, and
+keeps the window open if the server exits with an error. Edit the `NODE_HOME`
+line at the top of the file if Node lives somewhere else.
+
+Other scripts:
+
+```bash
+npm run build      # type-check with tsc and build to dist/
+npm run preview    # serve the production build locally
+npm run lint       # oxlint
+npm run typecheck  # tsc -b only
+```
+
+## Demo data & storage
+
+- Demo data is seeded on first visit from `src/data/seed.ts` (8 vehicles,
+  8 drivers, 11 trips, 6 incidents, 3 handover notes) with dates relative to
+  the day you first open the app.
+- State is persisted under the `localStorage` key
+  `transport-assistant:data:v1`. Nothing is sent to a server.
+- Backup metadata (the last export time only) is stored separately under
+  `transport-assistant:backup-meta:v1`, so it never mixes with operational data.
+- Clearing site data, or using **Reset demo data**, restores the original demo
+  set anchored to today.
+- CSV exports (Dispatch Board and Incident Log) include only the rows currently
+  visible after search and filters, and open cleanly in Excel.
+- **Backups** download as `transport-assistant-backup-YYYY-MM-DD.json`. The file
+  holds the schema version, export timestamp and the full trips, vehicles,
+  drivers, incidents and handovers collections. Import validates everything
+  before offering to restore, so an invalid or unrelated JSON file is rejected
+  without changing your data.
+- **CSV imports** accept UTF-8 CSV (BOM optional) with quoted fields and CRLF or
+  LF line endings. Start from the blank template offered in each import modal:
+  trips (`Trip ID, Date, Time, From, To, Driver, Vehicle, Status, Notes`),
+  vehicles (`Plate, Type, Status, Model, Insurance Expiry, Inspection Expiry`)
+  and drivers (`Name, Phone, Licence Expiry, Status`). Dates use `YYYY-MM-DD`,
+  times use 24-hour `HH:MM`; leave Trip ID blank for an automatic code and leave
+  Driver/Vehicle blank for unassigned. Existing Trip IDs and vehicle plates
+  (and repeats inside the same file) are flagged as duplicates and skipped.
+- **Copy handover summary** creates a plain-text report with today's shift,
+  trip counts, open incidents, documents expiring within 30 days and today's
+  handover notes. If clipboard access is blocked, a dialog shows the text
+  preselected for manual copying.
+
+## Project structure
+
+```
+src/
+  App.tsx                page switching, quick New trip modal + N shortcut
+  index.css              Tailwind v4 entry + @theme design tokens
+  types.ts               domain models and option lists
+  data/seed.ts           date-relative demo dataset
+  lib/                   date, CSV parse/export, CSV import validation, backup,
+                         handover summary, clipboard, insights, store, cx
+  components/            Layout, shared UI primitives, form controls,
+                         TripFormModal, CsvImportModal
+  pages/                 Dashboard, DispatchBoard, FleetDrivers, IncidentsHandover
+start-app.bat            Windows launcher (portable Node + npm run dev)
+```
+
+See [AGENTS.md](./AGENTS.md) for stack versions, conventions and contribution
+rules.
