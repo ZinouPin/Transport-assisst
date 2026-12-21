@@ -730,7 +730,7 @@ function IncidentFormModal({
           reset()
           onClose()
         },
-        () => onClose(),
+        () => {},
       )
       return
     }
@@ -983,19 +983,6 @@ function HandoverBoard() {
     })
     return () => window.cancelAnimationFrame(frame)
   }, [manualSummary])
-
-  useEffect(() => {
-    const handleChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      localStorage.setItem(
-        'transport-assistant:handover-draft:v1',
-        event.target.value,
-      )
-    }
-    textareaRef.current?.addEventListener('input', handleChange)
-    return () => {
-      textareaRef.current?.removeEventListener('input', handleChange)
-    }
-  }, [])
 
   const confirmDelete = () => {
     if (!deletingNote) return

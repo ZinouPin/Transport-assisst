@@ -1873,17 +1873,18 @@ function VehicleFormModal({
   }))
   const [errors, setErrors] = useState<VehicleFormErrors>({})
 
-  // Snapshot initial form when modal opens/record changes (not on every keystroke)
+  // Snapshot the initial record when the modal opens / record changes.
+  // Not derived from `form`, so edits never reset the dirty baseline.
   const initialForm = useMemo(
     () => ({
-      plate: form.plate,
-      model: form.model,
-      type: form.type,
-      status: form.status,
-      insuranceExpiry: form.insuranceExpiry,
-      inspectionExpiry: form.inspectionExpiry,
+      plate: vehicle?.plate ?? '',
+      model: vehicle?.model ?? '',
+      type: vehicle?.type ?? 'City Bus',
+      status: vehicle?.status ?? 'Available',
+      insuranceExpiry: vehicle?.insuranceExpiry ?? shiftedISO(365),
+      inspectionExpiry: vehicle?.inspectionExpiry ?? shiftedISO(365),
     }),
-    [form]
+    [vehicle],
   )
 
   const { isDirty, confirmDiscard, reset } = useUnsavedChanges(
@@ -1956,13 +1957,13 @@ function VehicleFormModal({
 
   const handleClose = () => {
     if (isDirty) {
-      const keep = window.confirm(
-        'You have unsaved changes. Discard them and close?',
+      confirmDiscard(
+        () => {
+          reset()
+          onClose()
+        },
+        () => {},
       )
-      if (keep) {
-        reset()
-        onClose()
-      }
       return
     }
     onClose()
@@ -2194,7 +2195,17 @@ function DriverFormModal({
     onClose()
   }
 
-  const initialForm = useMemo(() => ({ ...form }), [form])
+  // Snapshot the initial record when the modal opens / record changes.
+  // Not derived from `form`, so edits never reset the dirty baseline.
+  const initialForm = useMemo(
+    () => ({
+      name: driver?.name ?? '',
+      phone: driver?.phone ?? '',
+      licenseExpiry: driver?.licenseExpiry ?? shiftedISO(365),
+      status: driver?.status ?? 'Available',
+    }),
+    [driver],
+  )
   const { isDirty, confirmDiscard, reset } = useUnsavedChanges(
     initialForm,
     form,
@@ -2202,13 +2213,13 @@ function DriverFormModal({
 
   const handleClose = () => {
     if (isDirty) {
-      const keep = window.confirm(
-        'You have unsaved changes. Discard them and close?',
+      confirmDiscard(
+        () => {
+          reset()
+          onClose()
+        },
+        () => {},
       )
-      if (keep) {
-        reset()
-        onClose()
-      }
       return
     }
     onClose()

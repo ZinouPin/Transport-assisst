@@ -5,7 +5,6 @@ import {
   addTrip,
   updateTrip,
   addRouteTemplate,
-  updateRouteTemplate,
   type RouteTemplateInput,
   type TripInput,
 } from '../lib/store'
@@ -260,8 +259,8 @@ export function TripFormModal({
       name: `${from} to ${to}`,
       from,
       to,
-      defaultStartTime: time,
-      defaultEndTime: endTime,
+      startTime: time,
+      endTime: endTime ?? '',
       vehicleType: vehicle?.type ?? 'City Bus',
       notes: `Trip on ${date}${time ? ` at ${time}` : ''}`,
     }
@@ -276,7 +275,7 @@ export function TripFormModal({
           reset()
           onClose()
         },
-        () => onClose(),
+        () => {},
       )
       return
     }

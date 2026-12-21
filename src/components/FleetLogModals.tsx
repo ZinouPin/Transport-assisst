@@ -16,12 +16,12 @@ import {
   MAINTENANCE_STATUSES,
   type FuelLog,
   type MaintenanceItem,
-  type MaintenanceServiceType as MaintenanceServiceType_,
-  type MaintenanceStatus as MaintenanceStatus_,
+  type MaintenanceServiceType,
+  type MaintenanceStatus,
   type Vehicle,
 } from '../types'
-import { ConfirmDialog, Field, FormAlert, Input, Select, Textarea } from './ui'
-import { Modal, Button } from './ui'
+import { Field, FormAlert, Input, Select, Textarea } from './Form'
+import { ConfirmDialog, Modal, Button } from './ui'
 
 /* ------------------------------------------------------------- Fuel modal */
 
@@ -207,7 +207,7 @@ export function FuelLogFormModal({
           reset()
           onClose()
         },
-        () => onClose(),
+        () => {},
       )
       return
     }
@@ -412,7 +412,7 @@ export function FuelLogFormModal({
       </Modal>
 
       <ConfirmDialog
-        open={preview?.high}
+        open={Boolean(preview?.high)}
         title="High consumption warning"
         message={
           preview?.high
@@ -551,7 +551,7 @@ export function MaintenanceFormModal({
           reset()
           onClose()
         },
-        () => onClose(),
+        () => {},
       )
       return
     }
@@ -621,7 +621,9 @@ export function MaintenanceFormModal({
               <Select
                 id="maintenance-service-type"
                 value={serviceType}
-                onChange={(event) => setServiceType(event.target.value)}
+                onChange={(event) =>
+                  setServiceType(event.target.value as MaintenanceServiceType)
+                }
               >
                 {MAINTENANCE_SERVICE_TYPES.map((type) => (
                   <option key={type} value={type}>
@@ -683,7 +685,9 @@ export function MaintenanceFormModal({
               <Select
                 id="maintenance-status"
                 value={status}
-                onChange={(event) => setStatus(event.target.value)}
+                onChange={(event) =>
+                  setStatus(event.target.value as MaintenanceStatus)
+                }
               >
                 {MAINTENANCE_STATUSES.map((option) => (
                   <option key={option} value={option}>
@@ -710,19 +714,6 @@ export function MaintenanceFormModal({
           </div>
         </form>
       </Modal>
-
-      <ConfirmDialog
-        open={false}
-        title="Discard changes?"
-        message="You have unsaved changes. Discard them?"
-        confirmLabel="Discard"
-        cancelLabel="Keep editing"
-        tone="secondary"
-        onConfirm={() => {
-          reset()
-        }}
-        onCancel={() => {}}
-      />
     </>
   )
 }
