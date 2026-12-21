@@ -10,6 +10,7 @@ import {
   MapPin,
   Receipt,
   Search,
+  Sparkles,
   UserRound,
   type LucideIcon,
 } from 'lucide-react'
@@ -67,6 +68,12 @@ const PAGE_ITEMS: Array<{
     label: 'Analytics & Reports',
     meta: 'Monthly KPIs, charts, CSV export and print',
     icon: BarChart3,
+  },
+  {
+    page: 'assistant',
+    label: 'AI Assistant',
+    meta: 'Grounded Gemini helper: briefings, risk checks and trip extraction',
+    icon: Sparkles,
   },
 ]
 

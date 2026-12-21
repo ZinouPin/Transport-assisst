@@ -43,6 +43,12 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
 
+  // Gemini proxy calls (models list, generateContent) must always hit the
+  // network and never be cached or answered from the app shell.
+  if (url.pathname === '/gemini-api' || url.pathname.startsWith('/gemini-api/')) {
+    return
+  }
+
   // Navigations: network first so deploys are picked up, fall back to the
   // cached app shell when offline.
   if (request.mode === 'navigate') {

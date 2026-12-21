@@ -7,14 +7,17 @@ upgrade a package, update the table below in the same change.
 ## Project at a glance
 
 Transport Assistant is a client-only operations MVP for a fictional bus and
-shuttle operator, **Northline Transit**. It has five modules: Dashboard,
+shuttle operator, **Northline Transit**. It has six modules: Dashboard,
 Dispatch Board, Fleet & Drivers (vehicles, drivers, fuel, maintenance, expenses
-and sites), Incidents & Handover, and Analytics & Monthly Reports. All state
-lives in the browser (`localStorage`) and starts from realistic demo data
-anchored to the current date. There is no backend, no router (page state lives
-in `src/App.tsx`), and no test framework. In production builds the app also
-registers a hand-written offline service worker (`public/sw.js`) and web app
-manifest (`public/manifest.webmanifest`) — no third-party PWA plugin.
+and sites), Incidents & Handover, Analytics & Monthly Reports, and an optional
+**AI Assistant** powered by Google Gemini. All operational state lives in the
+browser (`localStorage`) and starts from realistic demo data anchored to the
+current date. There is no backend, no router (page state lives in
+`src/App.tsx`), and no test framework. The only server-side code is the Vite
+dev/preview proxy (`vite.config.ts`) that injects the Gemini API key from
+`.env.local`. In production builds the app also registers a hand-written
+offline service worker (`public/sw.js`) and web app manifest
+(`public/manifest.webmanifest`) — no third-party PWA plugin.
 
 ## Stack — exact versions
 
@@ -105,6 +108,10 @@ Tooling used to build and verify: **Node.js 26.15.1 LTS (Lithium)**, **npm
 
 ```
 start-app.bat              Windows launcher (portable Node on PATH + npm.cmd run dev)
+.env.example               Template for .env.local (GEMINI_API_KEY, GEMINI_MODEL)
+vite.config.ts             React + Tailwind v4 plugins; server/preview proxy
+                           /gemini-api -> Gemini API injecting x-goog-api-key
+                           from .env.local (key never reaches the client)
 public/
   favicon.svg              App icon
   manifest.webmanifest     PWA manifest (name, theme, icons)
@@ -114,8 +121,10 @@ public/
 src/
   main.tsx                 createRoot + StrictMode; registers /sw.js in PROD only
   App.tsx                  page state ('dashboard' | 'dispatch' | 'fleet' |
-                           'incidents' | 'reports'), quick New trip modal, N and
+                           'incidents' | 'reports' | 'assistant'), quick New
+                           trip modal (with optional AI prefill), N and
                            Ctrl+K/Cmd+K keyboard shortcuts
+  vite-env.d.ts            declares __GEMINI_DEFAULT_MODEL__ injected by Vite
   index.css                Tailwind v4 entry, @theme tokens, base/component layers,
                            @media print rules
   types.ts                 domain types + const arrays (TRIP_STATUSES, …) and Tone
@@ -130,6 +139,10 @@ src/
                            duplicate detection and preview models
     backup.ts              backup JSON build/parse/validate/download, last-backup
                            metadata store (`useBackupMeta`)
+    gemini.ts              Gemini client (/gemini-api proxy, checkGeminiStatus,
+                           chatWithGemini, safe JSON parsing) + non-secret AI
+                           prefs store (`transport-assistant:ai-settings:v1`)
+    aiContext.ts           grounded live snapshot + system/extraction prompts
     handover.ts            buildHandoverSummary() plain-text shift report
     clipboard.ts           copyTextToClipboard() with execCommand fallback
     insights.ts            tone maps, expiryInfo, getDocumentAlerts,
@@ -142,7 +155,8 @@ src/
                            `beforeinstallprompt` fires), backup export/import +
                            confirm dialogs, reset flow
     TripFormModal.tsx      shared Add/Edit trip form modal (route templates +
-                           saved-site picker that fills destination/notes)
+                           saved-site picker that fills destination/notes;
+                           optional `prefill` for AI-extracted trips)
     CsvImportModal.tsx     reusable CSV picker + preview + confirm modal
     ExpensesManager.tsx    Expenses & tolls tab: filters, totals, CSV, CRUD modal
     SitesManager.tsx       Customer/sites directory tab: cards, CSV, CRUD modal
@@ -161,6 +175,8 @@ src/
     IncidentsHandover.tsx  incident log + CSV, shift handover composer and
                            Copy handover summary
     Reports.tsx            monthly KPIs, CSS charts, CSV export + print
+    AiAssistant.tsx        optional Gemini assistant: connection/model, quick
+                           actions, chat, trip extraction preview
 ```
 
 ### Data and persistence rules
@@ -182,6 +198,12 @@ src/
 - Backup metadata is the only other persisted value: `lastBackupAt` lives under
   `transport-assistant:backup-meta:v1`, owned by `src/lib/backup.ts`
   (`useBackupMeta` / `markBackupExported`), never inside the main data blob.
+- AI preferences (non-secret `model` and `enabled`) live under
+  `transport-assistant:ai-settings:v1`, owned by `src/lib/gemini.ts`
+  (`useAiSettings` / `updateAiSettings`), never inside the main data blob or
+  backups. The Gemini API key is never stored in the browser: `vite.config.ts`
+  reads `GEMINI_API_KEY` via `loadEnv` (no `VITE_` prefix) and injects it only
+  in the dev/preview proxy.
 - Importing a backup must first pass `parseBackup()` in `src/lib/backup.ts`
   (marker `application: 'transport-assistant'`, `kind: 'backup'`, matching
   `DATA_VERSION`, field/enum/date validation and duplicate ID/code/plate checks).
@@ -450,6 +472,78 @@ pattern: `initialForm` is a `useMemo` snapshot from the editing prop (never
 - Legacy syntax scan (`forwardRef`, `bg-gradient-to-`, `outline-none`,
   `tailwind.config`, `postcss.config`) remains clean.
 
+### Fourth wave — Optional AI Assistant (Google Gemini)
+
+Completed 2026-12-21. The AI Assistant is an optional module; the rest of the
+app works without any API key.
+
+#### Setup
+
+1. Create a Gemini API key at <https://aistudio.google.com/apikey>.
+2. Copy `.env.example` to `.env.local` (gitignored) and set
+   `GEMINI_API_KEY=...` (optionally `GEMINI_MODEL`, default
+   `gemini-3.5-flash-lite`).
+3. Restart `start-app.bat` or `npm.cmd run dev` so `vite.config.ts` reloads the
+   proxy key. `npm run preview` uses the same proxy.
+
+#### Security and API plumbing
+
+- `vite.config.ts` uses `loadEnv(mode, process.cwd(), '')` and configures
+  `server.proxy` + `preview.proxy` for `/gemini-api` →
+  `https://generativelanguage.googleapis.com`, rewriting the prefix and adding
+  `x-goog-api-key` server-side. The key is never exposed as a `VITE_*`
+  variable, never bundled, and never stored in `localStorage`.
+- `src/lib/gemini.ts` calls the proxy with native `fetch` + `AbortController`
+  timeouts. `checkGeminiStatus()` (`GET /gemini-api/v1beta/models`) reports
+  `Connected`, `Missing API key` or `Offline` and discovers compatible
+  `generateContent` chat models. `chatWithGemini()` posts to
+  `/gemini-api/v1beta/models/<model>:generateContent` with
+  `system_instruction`, a role-mapped `contents` history (ensuring the last
+  turn is `role: "user"`), and reads `candidates[0].content.parts[0].text`.
+  Errors map to actionable messages for 400/401/403 (missing/invalid key),
+  429 (quota/rate limit), 5xx/offline, timeouts, aborts and blocked prompts.
+- `parseJsonObjectFromText()` strips markdown code fences and prose around a
+  JSON object before parsing.
+- Non-secret preferences (`model`, `enabled`) persist under
+  `transport-assistant:ai-settings:v1` via `useAiSettings` /
+  `updateAiSettings`; built-in presets are `gemini-3.5-flash-lite` (default)
+  and `gemini-3.8-flash`, plus models discovered from the API.
+
+#### Grounding, UI and features
+
+- `src/lib/aiContext.ts`: `buildAiSystemPrompt()` combines strict grounding
+  rules ("answer only from the snapshot, never invent trip IDs, plates, phones,
+  dates, amounts") with a compact plain-text live snapshot: today's trip counts
+  incl. overdue, today's + delayed/overdue trips (ID, time, route, driver,
+  vehicle, status, missing docs), open incidents, expiring/expired documents,
+  overdue/due-soon maintenance, current month fuel/expense totals by vehicle,
+  recent handover notes and saved sites. `buildTripExtractionPrompt()` asks for
+  one JSON object with trip fields matching known drivers/vehicles/sites.
+- `src/pages/AiAssistant.tsx` (sidebar + mobile nav "AI Assistant", also in
+  Ctrl+K quick search; `Page` union gains `'assistant'`): connection badge
+  (`Connected` / `Missing API key` / `Offline`), **Refresh models** button,
+  model selector, enable toggle, privacy notice ("Uses Google Gemini API —
+  prompts are sent to Google's servers. Do not paste confidential secrets."),
+  quick actions (**Daily ops briefing**, **Overdue & risk check**, **Polish
+  handover summary**, **Cost & fuel insights**), chat history with Enter-to-send
+  / Shift+Enter newline, **Stop** while generating, **Clear chat**,
+  **Copy response** (reuses `copyTextToClipboard`), plain-text rendering only
+  (no `dangerouslySetInnerHTML`).
+- **Extract trip from message** card: paste a dispatch message → **Extract trip
+  details** → JSON response parsed safely → preview (matched driver/vehicle/site
+  flags) → **Open in New Trip** pre-fills `TripFormModal` via its optional
+  `prefill` prop; nothing is saved until the dispatcher reviews and saves.
+  Unmatched driver/vehicle names are appended to notes instead of invented IDs.
+- `TripFormModal` accepts optional `prefill?: TripPrefill | null` (validated
+  against existing drivers/vehicles/sites, only used when creating a new trip).
+- `public/sw.js` bypasses `/gemini-api/*` so the offline cache never serves or
+  caches API calls. Daily `PrintSheet` is skipped on the assistant page.
+
+#### Verification (fourth wave)
+
+- `npm run build` and `npm run lint` pass with zero errors and zero warnings.
+- Legacy syntax scan remains clean.
+
 ## Commands
 
 | Command | Purpose |
@@ -476,3 +570,7 @@ pattern: `initialForm` is a `useMemo` snapshot from the editing prop (never
    confirm; handover copy plus clipboard-failure fallback; quick New trip and
    `N` shortcut guard while typing.
 6. Second-wave upgrade items 1–11 are all verified and passing.
+7. For AI Assistant changes, never expose the Gemini key client-side (no
+   `VITE_` variable, no hardcoded key, no key in localStorage/backups); keep
+   model replies rendered as plain text and keep trip extraction non-saving
+   until the user confirms the New Trip form.

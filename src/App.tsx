@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { Layout } from './components/Layout'
 import { PrintSheet } from './components/PrintSheet'
 import { QuickSearch } from './components/QuickSearch'
-import { TripFormModal } from './components/TripFormModal'
+import { TripFormModal, type TripPrefill } from './components/TripFormModal'
 import { useAppData } from './lib/store'
+import { AiAssistant } from './pages/AiAssistant'
 import { Dashboard } from './pages/Dashboard'
 import { DispatchBoard } from './pages/DispatchBoard'
 import { FleetDrivers } from './pages/FleetDrivers'
@@ -17,6 +18,7 @@ export default function App() {
   const data = useAppData()
   const [page, setPage] = useState<Page>('dashboard')
   const [quickTripOpen, setQuickTripOpen] = useState(false)
+  const [tripPrefill, setTripPrefill] = useState<TripPrefill | null>(null)
   const [quickSearchOpen, setQuickSearchOpen] = useState(false)
   const [dispatchKey, setDispatchKey] = useState(0)
   const [dirty, setDirty] = useState(false)
@@ -26,7 +28,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'auto' })
   }
 
-  const openQuickTrip = () => setQuickTripOpen(true)
+  const openQuickTrip = () => {
+    setTripPrefill(null)
+    setQuickTripOpen(true)
+  }
+
+  const openPrefilledTrip = (prefill: TripPrefill) => {
+    setTripPrefill(prefill)
+    setQuickTripOpen(true)
+  }
 
   // beforeunload handler: active when dirty, removed on save/discard
   const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -92,6 +102,7 @@ export default function App() {
 
   const handleQuickTripSaved = () => {
     setQuickTripOpen(false)
+    setTripPrefill(null)
     setDispatchKey((key) => key + 1)
     setDirty(false)
     navigate('dispatch')
@@ -112,9 +123,10 @@ export default function App() {
         {page === 'fleet' && <FleetDrivers />}
         {page === 'incidents' && <IncidentsHandover />}
         {page === 'reports' && <Reports />}
+        {page === 'assistant' && <AiAssistant onOpenNewTrip={openPrefilledTrip} />}
       </Layout>
 
-      {page !== 'reports' && <PrintSheet data={data} />}
+      {page !== 'reports' && page !== 'assistant' && <PrintSheet data={data} />}
 
       {quickTripOpen && (
         <TripFormModal
@@ -124,7 +136,11 @@ export default function App() {
           trips={data.trips}
           sites={data.sites}
           routeTemplates={data.routeTemplates}
-          onClose={() => setQuickTripOpen(false)}
+          prefill={tripPrefill}
+          onClose={() => {
+            setQuickTripOpen(false)
+            setTripPrefill(null)
+          }}
           onSaved={handleQuickTripSaved}
         />
       )}

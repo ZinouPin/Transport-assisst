@@ -14,6 +14,7 @@ import {
   Search,
   ShieldAlert,
   Smartphone,
+  Sparkles,
   Upload,
   type LucideIcon,
 } from 'lucide-react'
@@ -78,6 +79,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Reports',
     shortLabel: 'Reports',
     icon: BarChart3,
+  },
+  {
+    id: 'assistant',
+    label: 'AI Assistant',
+    shortLabel: 'AI',
+    icon: Sparkles,
   },
 ]
 

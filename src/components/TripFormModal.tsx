@@ -36,6 +36,19 @@ type TripFormErrors = Partial<
   Record<'from' | 'to' | 'date' | 'time' | 'endTime' | 'general', string>
 >
 
+/** Optional pre-fill for a brand-new trip (e.g. extracted by the AI Assistant). */
+export interface TripPrefill {
+  date?: string
+  time?: string
+  endTime?: string
+  from?: string
+  to?: string
+  driverId?: string
+  vehicleId?: string
+  siteId?: string
+  notes?: string
+}
+
 export interface TripFormModalProps {
   /** null = create a new trip */
   trip: Trip | null
@@ -44,6 +57,8 @@ export interface TripFormModalProps {
   trips: readonly Trip[]
   sites: readonly Site[]
   routeTemplates: readonly RouteTemplate[]
+  /** Optional initial values used only when creating a new trip (never auto-saved). */
+  prefill?: TripPrefill | null
   onClose: () => void
   onSaved: (wasNew: boolean) => void
 }
@@ -55,36 +70,62 @@ export function TripFormModal({
   trips,
   sites,
   routeTemplates,
+  prefill = null,
   onClose,
   onSaved,
 }: TripFormModalProps) {
   const isEdit = trip !== null
 
   // Initial form values (snapshot at open)
-  const initialForm = useMemo(() => ({
-    date: trip?.date ?? todayISO(),
-    time: trip?.time ?? '08:00',
-    endTime: trip?.endTime ?? '',
-    from: trip?.from ?? '',
-    to: trip?.to ?? '',
-    driverId:
-      trip && drivers.some((driver) => driver.id === trip.driverId)
-        ? trip.driverId
-        : '',
-    vehicleId:
-      trip && vehicles.some((vehicle) => vehicle.id === trip.vehicleId)
-        ? trip.vehicleId
-        : '',
-    status: trip?.status ?? 'Scheduled',
-    notes: trip?.notes ?? '',
-    siteId:
-      trip?.siteId && sites.some((site) => site.id === trip.siteId)
-        ? trip.siteId
-        : '',
-    documents: trip?.documents
-      ? normalizeTripDocuments(trip.documents)
-      : emptyTripDocuments(),
-  }), [trip, drivers, vehicles, sites])
+  const initialForm = useMemo(() => {
+    const prefillDate =
+      prefill?.date && parseISODate(prefill.date) ? prefill.date : null
+    const prefillTime =
+      prefill?.time && isValidTime(prefill.time) ? prefill.time : null
+    const prefillEndTime =
+      prefill?.endTime && isValidTime(prefill.endTime) ? prefill.endTime : ''
+    const prefillDriverId =
+      prefill?.driverId &&
+      drivers.some((driver) => driver.id === prefill.driverId)
+        ? prefill.driverId
+        : ''
+    const prefillVehicleId =
+      prefill?.vehicleId &&
+      vehicles.some((vehicle) => vehicle.id === prefill.vehicleId)
+        ? prefill.vehicleId
+        : ''
+    const prefillSiteId =
+      prefill?.siteId && sites.some((site) => site.id === prefill.siteId)
+        ? prefill.siteId
+        : ''
+    return {
+      date: trip?.date ?? prefillDate ?? todayISO(),
+      time: trip?.time ?? prefillTime ?? '08:00',
+      endTime: trip?.endTime ?? prefillEndTime,
+      from: trip?.from ?? (prefill?.from ?? '').trim(),
+      to: trip?.to ?? (prefill?.to ?? '').trim(),
+      driverId: trip
+        ? drivers.some((driver) => driver.id === trip.driverId)
+          ? trip.driverId
+          : ''
+        : prefillDriverId,
+      vehicleId: trip
+        ? vehicles.some((vehicle) => vehicle.id === trip.vehicleId)
+          ? trip.vehicleId
+          : ''
+        : prefillVehicleId,
+      status: trip?.status ?? 'Scheduled',
+      notes: trip?.notes ?? (prefill?.notes ?? '').trim(),
+      siteId: trip
+        ? trip.siteId && sites.some((site) => site.id === trip.siteId)
+          ? trip.siteId
+          : ''
+        : prefillSiteId,
+      documents: trip?.documents
+        ? normalizeTripDocuments(trip.documents)
+        : emptyTripDocuments(),
+    }
+  }, [trip, prefill, drivers, vehicles, sites])
 
   const [form, setForm] = useState<TripInput>(() => ({
     ...initialForm,

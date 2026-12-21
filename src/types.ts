@@ -261,6 +261,7 @@ export type Page =
   | 'fleet'
   | 'incidents'
   | 'reports'
+  | 'assistant'
 
 export type Tone =
   | 'slate'

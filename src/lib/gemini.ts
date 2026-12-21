@@ -1,0 +1,531 @@
+import { useSyncExternalStore } from 'react'
+
+/* ------------------------------------------------------------- Constants */
+
+/** Non-secret AI preferences live in their own localStorage key (never in backups). */
+export const AI_SETTINGS_KEY = 'transport-assistant:ai-settings:v1'
+export const GEMINI_PROXY_BASE = '/gemini-api/v1beta'
+
+function resolveDefaultModel(): string {
+  const injected =
+    typeof __GEMINI_DEFAULT_MODEL__ === 'string'
+      ? __GEMINI_DEFAULT_MODEL__.trim()
+      : ''
+  return injected || 'gemini-3.5-flash-lite'
+}
+
+/** Default model offered by the AI Assistant (reads GEMINI_MODEL when set). */
+export const DEFAULT_GEMINI_MODEL = resolveDefaultModel()
+
+export interface GeminiModelPreset {
+  id: string
+  label: string
+}
+
+/** Built-in model choices always offered in the selector. */
+export const GEMINI_MODEL_PRESETS: readonly GeminiModelPreset[] = [
+  { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite (default)' },
+  { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash' },
+]
+
+export interface GeminiModel {
+  id: string
+  label: string
+  description: string
+}
+
+/* -------------------------------------------------------------- Settings */
+
+export interface AiSettings {
+  model: string
+  enabled: boolean
+}
+
+const DEFAULT_SETTINGS: AiSettings = {
+  model: DEFAULT_GEMINI_MODEL,
+  enabled: true,
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readSettings(): AiSettings {
+  try {
+    const raw = window.localStorage.getItem(AI_SETTINGS_KEY)
+    if (!raw) return { ...DEFAULT_SETTINGS }
+    const parsed: unknown = JSON.parse(raw)
+    if (!isRecord(parsed)) return { ...DEFAULT_SETTINGS }
+    const model =
+      typeof parsed.model === 'string' && parsed.model.trim()
+        ? parsed.model.trim()
+        : DEFAULT_GEMINI_MODEL
+    const enabled =
+      typeof parsed.enabled === 'boolean' ? parsed.enabled : true
+    return { model, enabled }
+  } catch {
+    return { ...DEFAULT_SETTINGS }
+  }
+}
+
+let aiSettings: AiSettings =
+  typeof window === 'undefined' ? { ...DEFAULT_SETTINGS } : readSettings()
+const settingsListeners = new Set<() => void>()
+
+function emitSettings(): void {
+  for (const listener of settingsListeners) listener()
+}
+
+function subscribeSettings(listener: () => void): () => void {
+  settingsListeners.add(listener)
+  return () => {
+    settingsListeners.delete(listener)
+  }
+}
+
+function getSettingsSnapshot(): AiSettings {
+  return aiSettings
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== AI_SETTINGS_KEY) return
+    aiSettings = readSettings()
+    emitSettings()
+  })
+}
+
+/** Saves non-secret AI preferences (model, enabled) in localStorage. */
+export function updateAiSettings(patch: Partial<AiSettings>): AiSettings {
+  const nextModel =
+    patch.model !== undefined ? patch.model.trim() : aiSettings.model
+  aiSettings = {
+    model: nextModel || DEFAULT_GEMINI_MODEL,
+    enabled: patch.enabled ?? aiSettings.enabled,
+  }
+  try {
+    window.localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(aiSettings))
+  } catch {
+    // Storage can be full or blocked; the in-memory preference still applies.
+  }
+  emitSettings()
+  return aiSettings
+}
+
+/** Reactive read of the AI preferences. */
+export function useAiSettings(): AiSettings {
+  return useSyncExternalStore(
+    subscribeSettings,
+    getSettingsSnapshot,
+    getSettingsSnapshot,
+  )
+}
+
+/* ----------------------------------------------------------------- Errors */
+
+export type GeminiErrorKind =
+  | 'missing-key'
+  | 'rate-limit'
+  | 'offline'
+  | 'timeout'
+  | 'aborted'
+  | 'blocked'
+  | 'invalid-response'
+  | 'http'
+
+export class GeminiError extends Error {
+  kind: GeminiErrorKind
+  status: number | undefined
+
+  constructor(kind: GeminiErrorKind, message: string, status?: number) {
+    super(message)
+    this.name = 'GeminiError'
+    this.kind = kind
+    this.status = status
+  }
+}
+
+/* ------------------------------------------------------------ Fetch helpers */
+
+interface TimeoutHandle {
+  signal: AbortSignal
+  didTimeout: () => boolean
+  cleanup: () => void
+}
+
+function withTimeout(timeoutMs: number, external?: AbortSignal): TimeoutHandle {
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  const onExternalAbort = () => controller.abort()
+  if (external) {
+    if (external.aborted) controller.abort()
+    else external.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer)
+      external?.removeEventListener('abort', onExternalAbort)
+    },
+  }
+}
+
+async function safeErrorDetail(response: Response): Promise<string> {
+  try {
+    const text = await response.text()
+    if (!text) return ''
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (
+        isRecord(parsed) &&
+        isRecord(parsed.error) &&
+        typeof parsed.error.message === 'string'
+      ) {
+        return parsed.error.message.trim().slice(0, 300)
+      }
+    } catch {
+      // Not JSON — fall back to the raw text below.
+    }
+    return text.replace(/\s+/g, ' ').trim().slice(0, 300)
+  } catch {
+    return ''
+  }
+}
+
+function httpError(status: number, detail: string): GeminiError {
+  const suffix = detail ? ` — ${detail}` : ''
+  if (status === 400 || status === 401 || status === 403) {
+    return new GeminiError(
+      'missing-key',
+      `Gemini rejected the request (HTTP ${status})${suffix}. Check that GEMINI_API_KEY is set correctly in .env.local, then restart the dev server (start-app.bat or npm.cmd run dev).`,
+      status,
+    )
+  }
+  if (status === 429) {
+    return new GeminiError(
+      'rate-limit',
+      'Gemini rate limit or quota exceeded (HTTP 429). Wait a moment and try again, or check your API quota in Google AI Studio.',
+      status,
+    )
+  }
+  if (status >= 500) {
+    return new GeminiError(
+      'offline',
+      `The Gemini proxy is unavailable (HTTP ${status})${suffix}. Make sure the dev/preview server is running and was restarted after adding GEMINI_API_KEY to .env.local.`,
+      status,
+    )
+  }
+  return new GeminiError(
+    'http',
+    `Gemini request failed (HTTP ${status})${suffix}. Please try again.`,
+    status,
+  )
+}
+
+const OFFLINE_MESSAGE =
+  'Could not reach the Gemini API. Check your internet connection and make sure the dev/preview server is running with GEMINI_API_KEY set in .env.local.'
+
+/* --------------------------------------------------------- Model discovery */
+
+export type GeminiConnectionState = 'connected' | 'missing-key' | 'offline'
+
+export interface GeminiStatusResult {
+  state: GeminiConnectionState
+  message: string
+  models: GeminiModel[]
+}
+
+const MODELS_TIMEOUT_MS = 15_000
+const CHAT_TIMEOUT_MS = 60_000
+
+function isTextChatModel(id: string): boolean {
+  return !/embedding|aqa|imagen|veo|learnlm|gemma-?3n|computer-use|tts|audio|image|robotics/i.test(
+    id,
+  )
+}
+
+function extractModels(payload: unknown): GeminiModel[] {
+  if (!isRecord(payload) || !Array.isArray(payload.models)) return []
+  const seen = new Set<string>()
+  const result: GeminiModel[] = []
+  for (const item of payload.models) {
+    if (!isRecord(item)) continue
+    const rawName = typeof item.name === 'string' ? item.name : ''
+    const id = rawName.replace(/^models\//, '').trim()
+    if (!id || seen.has(id)) continue
+    const methods = Array.isArray(item.supportedGenerationMethods)
+      ? item.supportedGenerationMethods.filter(
+          (method): method is string => typeof method === 'string',
+        )
+      : []
+    if (!methods.includes('generateContent')) continue
+    if (!isTextChatModel(id)) continue
+    seen.add(id)
+    const displayName =
+      typeof item.displayName === 'string' ? item.displayName.trim() : ''
+    const description =
+      typeof item.description === 'string' ? item.description.trim() : ''
+    result.push({
+      id,
+      label:
+        displayName && displayName !== id ? `${id} — ${displayName}` : id,
+      description:
+        description.length > 160
+          ? `${description.slice(0, 157).trimEnd()}…`
+          : description,
+    })
+  }
+  return result.toSorted((a, b) => a.id.localeCompare(b.id))
+}
+
+/**
+ * Verifies the proxy/API key and returns compatible text/chat models
+ * (`generateContent`) listed by Gemini. Always resolves with a friendly state.
+ */
+export async function checkGeminiStatus(
+  signal?: AbortSignal,
+): Promise<GeminiStatusResult> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      state: 'offline',
+      message: 'You appear to be offline. Reconnect to the internet, then refresh models.',
+      models: [],
+    }
+  }
+  const handle = withTimeout(MODELS_TIMEOUT_MS, signal)
+  try {
+    const response = await fetch(`${GEMINI_PROXY_BASE}/models`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: handle.signal,
+    })
+    if (!response.ok) {
+      const detail = await safeErrorDetail(response)
+      const error = httpError(response.status, detail)
+      if (error.kind === 'missing-key') {
+        return { state: 'missing-key', message: error.message, models: [] }
+      }
+      if (error.kind === 'rate-limit') {
+        return {
+          state: 'connected',
+          message:
+            'API key accepted, but Gemini rate-limited the model list request (HTTP 429). Wait a moment and try Refresh models.',
+          models: [],
+        }
+      }
+      return { state: 'offline', message: error.message, models: [] }
+    }
+    const payload: unknown = await response.json()
+    const models = extractModels(payload)
+    return {
+      state: 'connected',
+      message:
+        models.length > 0
+          ? `Connected — ${models.length} compatible Gemini model${models.length === 1 ? '' : 's'} available.`
+          : 'Connected, but no compatible generateContent models were listed. Built-in model presets are still available.',
+      models,
+    }
+  } catch (error) {
+    if (error instanceof GeminiError) {
+      return {
+        state: error.kind === 'missing-key' ? 'missing-key' : 'offline',
+        message: error.message,
+        models: [],
+      }
+    }
+    if (handle.didTimeout()) {
+      return {
+        state: 'offline',
+        message:
+          'Gemini did not respond in time. Check your connection and make sure the dev/preview server is running.',
+        models: [],
+      }
+    }
+    if (signal?.aborted) {
+      return {
+        state: 'offline',
+        message: 'Connection check was cancelled.',
+        models: [],
+      }
+    }
+    if (error instanceof SyntaxError) {
+      return {
+        state: 'offline',
+        message:
+          'The Gemini proxy returned a response that was not valid JSON. Restart the dev/preview server and try again.',
+        models: [],
+      }
+    }
+    return { state: 'offline', message: OFFLINE_MESSAGE, models: [] }
+  } finally {
+    handle.cleanup()
+  }
+}
+
+/* -------------------------------------------------------------------- Chat */
+
+export interface GeminiChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+interface GeminiContent {
+  role: 'user' | 'model'
+  parts: Array<{ text: string }>
+}
+
+function buildContents(messages: readonly GeminiChatMessage[]): GeminiContent[] {
+  const contents: GeminiContent[] = []
+  for (const message of messages) {
+    const text = message.content.trim()
+    if (!text) continue
+    contents.push({
+      role: message.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text }],
+    })
+  }
+  // Gemini requires the final turn to be a user turn.
+  const last = contents[contents.length - 1]
+  if (!last || last.role !== 'user') {
+    contents.push({ role: 'user', parts: [{ text: 'Please continue.' }] })
+  }
+  return contents
+}
+
+function normalizeModelId(model: string): string {
+  const trimmed = model.trim().replace(/^models\//, '')
+  return trimmed || DEFAULT_GEMINI_MODEL
+}
+
+/**
+ * Calls `generateContent` through the `/gemini-api` proxy with a system
+ * instruction and conversation history. Resolves with the plain-text reply.
+ */
+export async function chatWithGemini(
+  model: string,
+  systemPrompt: string,
+  messages: readonly GeminiChatMessage[],
+  signal?: AbortSignal,
+): Promise<string> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new GeminiError(
+      'offline',
+      'You appear to be offline. Reconnect to the internet and try again.',
+    )
+  }
+
+  const handle = withTimeout(CHAT_TIMEOUT_MS, signal)
+  try {
+    const modelId = normalizeModelId(model)
+    const url = `${GEMINI_PROXY_BASE}/models/${encodeURIComponent(modelId)}:generateContent`
+    const body = {
+      system_instruction: { parts: [{ text: systemPrompt }] },
+      contents: buildContents(messages),
+      generationConfig: { temperature: 0.2, maxOutputTokens: 2048 },
+    }
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      signal: handle.signal,
+    })
+
+    if (!response.ok) {
+      const detail = await safeErrorDetail(response)
+      throw httpError(response.status, detail)
+    }
+
+    const payload: unknown = await response.json()
+    if (!isRecord(payload)) {
+      throw new GeminiError(
+        'invalid-response',
+        'Gemini returned an unexpected response. Please try again.',
+      )
+    }
+
+    const promptFeedback = isRecord(payload.promptFeedback)
+      ? payload.promptFeedback
+      : null
+    const blockReason =
+      promptFeedback && typeof promptFeedback.blockReason === 'string'
+        ? promptFeedback.blockReason
+        : ''
+
+    const candidates = Array.isArray(payload.candidates) ? payload.candidates : []
+    const candidate = candidates[0]
+    if (isRecord(candidate) && isRecord(candidate.content)) {
+      const parts = Array.isArray(candidate.content.parts)
+        ? candidate.content.parts
+        : []
+      const firstPart = parts[0]
+      if (isRecord(firstPart) && typeof firstPart.text === 'string') {
+        const text = firstPart.text.trim()
+        if (text) return text
+      }
+    }
+
+    if (blockReason) {
+      throw new GeminiError(
+        'blocked',
+        `Gemini blocked this prompt (${blockReason}). Rephrase it and try again.`,
+      )
+    }
+    throw new GeminiError(
+      'invalid-response',
+      'Gemini returned an empty response. Try rephrasing the request.',
+    )
+  } catch (error) {
+    if (error instanceof GeminiError) throw error
+    if (handle.didTimeout()) {
+      throw new GeminiError(
+        'timeout',
+        'Gemini did not respond in time. Check your connection and try again.',
+      )
+    }
+    if (signal?.aborted) {
+      throw new GeminiError('aborted', 'Request cancelled.')
+    }
+    if (error instanceof SyntaxError) {
+      throw new GeminiError(
+        'invalid-response',
+        'Gemini returned a response that was not valid JSON. Please try again.',
+      )
+    }
+    throw new GeminiError('offline', OFFLINE_MESSAGE)
+  } finally {
+    handle.cleanup()
+  }
+}
+
+/* ----------------------------------------------------------- JSON helper */
+
+/**
+ * Safely parses a JSON object from a model reply, stripping markdown code
+ * fences and any surrounding prose. Returns null when no object can be parsed.
+ */
+export function parseJsonObjectFromText(
+  text: string,
+): Record<string, unknown> | null {
+  let cleaned = text.trim()
+  const fenceMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(cleaned)
+  if (fenceMatch?.[1]) cleaned = fenceMatch[1].trim()
+  const start = cleaned.indexOf('{')
+  const end = cleaned.lastIndexOf('}')
+  if (start === -1 || end <= start) return null
+  try {
+    const parsed: unknown = JSON.parse(cleaned.slice(start, end + 1))
+    return isRecord(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}

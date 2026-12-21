@@ -38,6 +38,18 @@ from realistic demo data dated relative to today.
   maintenance & expenses cost), trips-by-status, trips-per-driver and
   fuel/expense-cost-per-vehicle bar charts, plus **Export Monthly CSV** and
   **Print Monthly Report** (A4-friendly print layout).
+- **AI Assistant (optional, Google Gemini)** — a grounded helper page with a
+  connection badge (`Connected` / `Missing API key` / `Offline`),
+  **Refresh models**, a model selector (default `gemini-3.5-flash-lite`, plus
+  `gemini-3.8-flash` and compatible models from the API), quick actions
+  (**Daily ops briefing**, **Overdue & risk check**, **Polish handover
+  summary**, **Cost & fuel insights**), chat with **Stop** / **Clear chat** /
+  **Copy response**, and an **Extract trip from message** tool that previews
+  parsed trip details and opens them pre-filled in the New Trip form (never
+  auto-saved). Answers are grounded only in a live snapshot of app data; the
+  Gemini API key stays server-side in `.env.local` behind the Vite dev/preview
+  proxy. Prompts are sent to Google's servers — do not paste confidential
+  secrets.
 - **Incidents & Handover** — log delays, breakdowns, accidents and route changes
   with category, severity and resolution status (resolution time is recorded
   automatically); export the incident log to CSV; write daily shift handover
@@ -100,6 +112,28 @@ npm run lint       # oxlint
 npm run typecheck  # tsc -b only
 ```
 
+## Optional: enable the AI Assistant (Google Gemini)
+
+The AI Assistant is optional — everything else works without it.
+
+1. Create a Gemini API key at <https://aistudio.google.com/apikey>.
+2. Copy `.env.example` to `.env.local` and set your key:
+
+   ```env
+   GEMINI_API_KEY=your_gemini_api_key_here
+   GEMINI_MODEL=gemini-3.5-flash-lite
+   ```
+
+3. Restart the dev server (`start-app.bat` or `npm.cmd run dev`) so the Vite
+   proxy reloads the key. For `npm run preview`, the same server-side proxy is
+   used.
+
+`.env.local` is gitignored. The key is read server-side by `vite.config.ts`
+and injected as the `x-goog-api-key` header on `/gemini-api` proxy requests —
+it is never exposed to the browser bundle or stored in `localStorage`. The AI
+Assistant page shows **Missing API key** when the key is absent or rejected and
+**Offline** when the proxy/network is unreachable.
+
 ## Demo data & storage
 
 - Demo data is seeded on first visit from `src/data/seed.ts` (8 vehicles,
@@ -110,6 +144,9 @@ npm run typecheck  # tsc -b only
   `transport-assistant:data:v1`. Nothing is sent to a server.
 - Backup metadata (the last export time only) is stored separately under
   `transport-assistant:backup-meta:v1`, so it never mixes with operational data.
+- Non-secret AI preferences (selected model, enabled toggle) are stored under
+  `transport-assistant:ai-settings:v1`. They are separate from backups. Chat
+  messages are not persisted; they live only in page memory.
 - Clearing site data, or using **Reset demo data**, restores the original demo
   set anchored to today.
 - CSV exports (Dispatch Board and Incident Log) include only the rows currently
@@ -148,12 +185,14 @@ src/
   data/seed.ts           date-relative demo dataset
   lib/                   date, CSV parse/export, CSV import validation, backup,
                          handover summary, clipboard, insights, analytics,
-                         store, cx
+                         Gemini client + AI context builder, store, cx
   components/            Layout, shared UI primitives, form controls,
                          TripFormModal, CsvImportModal, ExpensesManager,
                          SitesManager, QuickSearch, ReportPrintSheet
   pages/                 Dashboard, DispatchBoard, FleetDrivers,
-                         IncidentsHandover, Reports
+                         IncidentsHandover, Reports, AiAssistant
+vite.config.ts           Vite plugins + /gemini-api proxy injecting the key
+.env.example             Template for .env.local (GEMINI_API_KEY, GEMINI_MODEL)
 start-app.bat            Windows launcher (portable Node + npm run dev)
 ```
 
