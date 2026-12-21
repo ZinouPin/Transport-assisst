@@ -201,9 +201,11 @@ src/
 - AI preferences (non-secret `model` and `enabled`) live under
   `transport-assistant:ai-settings:v1`, owned by `src/lib/gemini.ts`
   (`useAiSettings` / `updateAiSettings`), never inside the main data blob or
-  backups. The Gemini API key is never stored in the browser: `vite.config.ts`
-  reads `GEMINI_API_KEY` via `loadEnv` (no `VITE_` prefix) and injects it only
-  in the dev/preview proxy.
+  backups. Cached per-model availability check results live under
+  `transport-assistant:ai-model-status:v1` (`useModelStatuses` /
+  `setModelStatus`), also separate from backups. The Gemini API key is never
+  stored in the browser: `vite.config.ts` reads `GEMINI_API_KEY` via `loadEnv`
+  (no `VITE_` prefix) and injects it only in the dev/preview proxy.
 - Importing a backup must first pass `parseBackup()` in `src/lib/backup.ts`
   (marker `application: 'transport-assistant'`, `kind: 'backup'`, matching
   `DATA_VERSION`, field/enum/date validation and duplicate ID/code/plate checks).
@@ -508,6 +510,30 @@ app works without any API key.
   `transport-assistant:ai-settings:v1` via `useAiSettings` /
   `updateAiSettings`; built-in presets are `gemini-3.5-flash-lite` (default)
   and `gemini-3.8-flash`, plus models discovered from the API.
+- **Model picker filtering**: `extractModels()` keeps only models whose
+  `supportedGenerationMethods` includes `generateContent`, excludes
+  non-chat/specialized ID patterns (`transcribe`, `tts`, `image`, `live`,
+  `nano-banana`, `embedding`, `aqa`, `imagen`, `veo`, `deep-research`,
+  `antigravity`, `customtools`, `robotics`, `computer-use`, plus `audio`,
+  `learnlm`, `lyria`, `gemma-*3n`) and deprecated IDs (`gemini-2.5-flash`,
+  `gemini-4-argon`), deduplicates IDs, and parses real `inputTokenLimit` /
+  `outputTokenLimit` from the API. `mergeGeminiModels()` merges presets with
+  discovered models (discovered metadata wins, no duplicate IDs).
+  `filterGeminiModels()` hides `-preview` models by default only when a
+  non-preview base version exists (toggle `Show preview models`), and hides
+  models cached as unavailable when `Hide unavailable` is checked.
+- **Limits & availability testing**: Each `<option>` and the compact badge
+  under the selector show real limits formatted like `1M in · 64K out`
+  (`formatModelLimits()`), next to a `View live RPM/RPD limits` link to
+  `https://aistudio.google.com/rate-limit` (the Models API exposes no live
+  per-key RPM/RPD quotas). **Test availability** (on-demand only, never on
+  page load) pings the filtered models sequentially with a 300 ms pause using
+  `pingGeminiModel()` (`"hi"`, `maxOutputTokens: 1`, 15 s `AbortController`
+  timeout) and caches per-model results (`available` / `quota_exceeded` /
+  `unavailable` / `error` + timestamp) under
+  `transport-assistant:ai-model-status:v1`. 403/404 and paid-only replies are
+  marked `Unavailable`, 429 as `Rate limited (429)`. Real chat/extraction
+  failures with 429/403/404 also update this cache via `chatWithGemini()`.
 
 #### Grounding, UI and features
 

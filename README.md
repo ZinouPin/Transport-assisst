@@ -147,6 +147,8 @@ Assistant page shows **Missing API key** when the key is absent or rejected and
 - Non-secret AI preferences (selected model, enabled toggle) are stored under
   `transport-assistant:ai-settings:v1`. They are separate from backups. Chat
   messages are not persisted; they live only in page memory.
+- Model availability test results are cached under
+  `transport-assistant:ai-model-status:v1` with a timestamp per model.
 - Clearing site data, or using **Reset demo data**, restores the original demo
   set anchored to today.
 - CSV exports (Dispatch Board and Incident Log) include only the rows currently

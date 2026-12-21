@@ -1,4 +1,5 @@
 import {
+  Activity,
   Bot,
   CircleAlert,
   ClipboardCopy,
@@ -35,15 +36,24 @@ import { copyTextToClipboard } from '../lib/clipboard'
 import { cx } from '../lib/cx'
 import {
   DEFAULT_GEMINI_MODEL,
-  GEMINI_MODEL_PRESETS,
   GeminiError,
   chatWithGemini,
   checkGeminiStatus,
+  filterGeminiModels,
+  formatModelCheckedAt,
+  formatModelLimits,
+  formatModelStatusLabel,
+  mergeGeminiModels,
   parseJsonObjectFromText,
+  pingGeminiModel,
+  setModelStatus,
   updateAiSettings,
   useAiSettings,
+  useModelStatuses,
   type GeminiConnectionState,
   type GeminiModel,
+  type ModelAvailabilityStatus,
+  type ModelStatusEntry,
 } from '../lib/gemini'
 import { useAppData } from '../lib/store'
 import type { Tone } from '../types'
@@ -112,21 +122,44 @@ function nextMessageId(): string {
   return `ai-msg-${Date.now().toString(36)}-${messageCounter}`
 }
 
-function modelOptions(
-  selected: string,
-  models: readonly GeminiModel[],
-): Array<{ id: string; label: string; description?: string }> {
-  const seen = new Set<string>()
-  const options: Array<{ id: string; label: string; description?: string }> = []
-  const add = (id: string, label: string, description?: string) => {
-    if (!id || seen.has(id)) return
-    seen.add(id)
-    options.push({ id, label, description })
-  }
-  for (const preset of GEMINI_MODEL_PRESETS) add(preset.id, preset.label)
-  for (const model of models) add(model.id, model.label, model.description)
-  add(selected, `${selected} (selected)`)
-  return options
+const MODEL_STATUS_TONE: Record<ModelAvailabilityStatus, Tone> = {
+  available: 'green',
+  quota_exceeded: 'amber',
+  unavailable: 'red',
+  error: 'slate',
+}
+
+const GEMINI_RATE_LIMIT_URL = 'https://aistudio.google.com/rate-limit'
+
+function buildModelOptionLabel(
+  model: GeminiModel,
+  status: ModelStatusEntry | undefined,
+): string {
+  const parts = [model.label]
+  const limits = formatModelLimits(model)
+  if (limits) parts.push(limits)
+  if (status) parts.push(formatModelStatusLabel(status.status))
+  return parts.join(' · ')
+}
+
+/** Resolves after `ms`, or immediately when the signal is aborted. */
+function waitFor(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    let timer = 0
+    const onAbort = () => {
+      window.clearTimeout(timer)
+      resolve()
+    }
+    timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 export function AiAssistant({
@@ -136,6 +169,7 @@ export function AiAssistant({
 }) {
   const data = useAppData()
   const settings = useAiSettings()
+  const statuses = useModelStatuses()
 
   const [connection, setConnection] = useState<{
     state: ConnectionState
@@ -155,10 +189,16 @@ export function AiAssistant({
   const [extracting, setExtracting] = useState(false)
   const [extractError, setExtractError] = useState<string | null>(null)
   const [extracted, setExtracted] = useState<ExtractedTrip | null>(null)
+  const [showPreview, setShowPreview] = useState(false)
+  const [hideUnavailable, setHideUnavailable] = useState(true)
+  const [testingModels, setTestingModels] = useState(false)
+  const [testProgress, setTestProgress] = useState<string | null>(null)
+  const [testError, setTestError] = useState<string | null>(null)
 
   const statusAbortRef = useRef<AbortController | null>(null)
   const chatAbortRef = useRef<AbortController | null>(null)
   const extractAbortRef = useRef<AbortController | null>(null)
+  const testAbortRef = useRef<AbortController | null>(null)
 
   const checkConnection = useCallback(async () => {
     statusAbortRef.current?.abort()
@@ -207,6 +247,7 @@ export function AiAssistant({
       statusAbortRef.current?.abort()
       chatAbortRef.current?.abort()
       extractAbortRef.current?.abort()
+      testAbortRef.current?.abort()
     }
   }, [checkConnection])
 
@@ -234,10 +275,43 @@ export function AiAssistant({
     return () => window.clearTimeout(timer)
   }, [copyNotice])
 
-  const options = useMemo(
-    () => modelOptions(settings.model, models),
-    [settings.model, models],
+  const mergedModels = useMemo(() => mergeGeminiModels(models), [models])
+  const testableModels = useMemo(
+    () =>
+      filterGeminiModels(mergedModels, {
+        showPreview,
+        hideUnavailable: false,
+        statuses,
+      }),
+    [mergedModels, showPreview, statuses],
   )
+  const visibleModels = useMemo(
+    () =>
+      filterGeminiModels(mergedModels, {
+        showPreview,
+        hideUnavailable,
+        statuses,
+      }),
+    [mergedModels, showPreview, hideUnavailable, statuses],
+  )
+  const selectedModel = useMemo(
+    () =>
+      mergedModels.find((model) => model.id === settings.model) ?? null,
+    [mergedModels, settings.model],
+  )
+  const optionModels = useMemo(() => {
+    if (
+      !selectedModel ||
+      visibleModels.some((model) => model.id === selectedModel.id)
+    ) {
+      return visibleModels
+    }
+    // Keep the currently selected model visible even if a filter would hide
+    // it, so the selector never shows a stale value.
+    return [selectedModel, ...visibleModels]
+  }, [visibleModels, selectedModel])
+  const selectedStatus = statuses[settings.model]
+  const hasTestResults = Object.keys(statuses).length > 0
 
   const applyGeminiError = (
     error: unknown,
@@ -262,6 +336,62 @@ export function AiAssistant({
         ? error.message
         : 'The Gemini request failed. Please try again.',
     )
+  }
+
+  const cancelAvailabilityTest = () => {
+    testAbortRef.current?.abort()
+    testAbortRef.current = null
+    setTestingModels(false)
+    setTestProgress(null)
+  }
+
+  const runAvailabilityTest = async () => {
+    if (testingModels) return
+    if (connection.state !== 'connected') {
+      setTestError(
+        'Connect to Gemini first (Refresh models), then test model availability.',
+      )
+      return
+    }
+    const targets = testableModels
+    if (targets.length === 0) return
+    const controller = new AbortController()
+    testAbortRef.current = controller
+    setTestingModels(true)
+    setTestError(null)
+    setTestProgress(`Testing 0/${targets.length}…`)
+    try {
+      for (let index = 0; index < targets.length; index += 1) {
+        if (controller.signal.aborted) break
+        const target = targets[index]
+        if (!target) continue
+        setTestProgress(`Testing ${index + 1}/${targets.length}: ${target.id}…`)
+        try {
+          const result = await pingGeminiModel(target.id, controller.signal)
+          if (controller.signal.aborted) break
+          setModelStatus(target.id, result.status, result.detail)
+        } catch (error) {
+          if (controller.signal.aborted) break
+          setModelStatus(
+            target.id,
+            'error',
+            error instanceof Error
+              ? error.message
+              : 'Availability test failed.',
+          )
+        }
+        // Respectful pause between pings so one click never bursts quota.
+        if (index < targets.length - 1) {
+          await waitFor(300, controller.signal)
+        }
+      }
+    } finally {
+      if (testAbortRef.current === controller) {
+        testAbortRef.current = null
+        setTestingModels(false)
+        setTestProgress(null)
+      }
+    }
   }
 
   const sendMessage = async (rawText: string, clearInput = false) => {
@@ -485,43 +615,107 @@ export function AiAssistant({
 
       {/* ------------------------------------------------ Connection & model */}
       <Card className="mb-5 p-4">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end">
-            <Field
-              label="Model"
-              htmlFor="ai-model"
-              className="min-w-0 sm:w-80"
-            >
-              <select
-                id="ai-model"
-                value={settings.model}
-                onChange={(event) =>
-                  updateAiSettings({ model: event.target.value })
-                }
-                disabled={sending || extracting}
-                className="h-10 w-full cursor-pointer rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-xs transition-colors hover:border-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 focus:outline-hidden disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 flex-1 space-y-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+              <Field
+                label="Model"
+                htmlFor="ai-model"
+                className="min-w-0 sm:w-80"
               >
-                {options.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <label className="flex h-10 cursor-pointer items-center gap-2 text-sm font-medium whitespace-nowrap text-slate-700">
-              <input
-                type="checkbox"
-                checked={settings.enabled}
-                onChange={(event) =>
-                  updateAiSettings({ enabled: event.target.checked })
-                }
-                className="size-4 rounded accent-brand-600"
-              />
-              Enable AI assistant
-            </label>
+                <select
+                  id="ai-model"
+                  value={settings.model}
+                  onChange={(event) =>
+                    updateAiSettings({ model: event.target.value })
+                  }
+                  disabled={sending || extracting || testingModels}
+                  className="h-10 w-full cursor-pointer rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-xs transition-colors hover:border-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 focus:outline-hidden disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                >
+                  {optionModels.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {buildModelOptionLabel(model, statuses[model.id])}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <label className="flex h-10 cursor-pointer items-center gap-2 text-sm font-medium whitespace-nowrap text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={settings.enabled}
+                  onChange={(event) =>
+                    updateAiSettings({ enabled: event.target.checked })
+                  }
+                  className="size-4 rounded accent-brand-600"
+                />
+                Enable AI assistant
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {selectedModel && formatModelLimits(selectedModel) && (
+                <Badge tone="slate">{formatModelLimits(selectedModel)}</Badge>
+              )}
+              {selectedStatus && (
+                <Badge tone={MODEL_STATUS_TONE[selectedStatus.status]}>
+                  {formatModelStatusLabel(selectedStatus.status)}
+                </Badge>
+              )}
+              {selectedStatus && (
+                <span className="text-[11px] text-slate-400">
+                  Checked {formatModelCheckedAt(selectedStatus.checkedAt)}
+                </span>
+              )}
+              <a
+                href={GEMINI_RATE_LIMIT_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-brand-600 underline decoration-brand-300 underline-offset-2 transition-colors hover:text-brand-700"
+              >
+                View live RPM/RPD limits
+              </a>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={showPreview}
+                  disabled={testingModels}
+                  onChange={(event) => setShowPreview(event.target.checked)}
+                  className="size-3.5 rounded accent-brand-600"
+                />
+                Show preview models
+              </label>
+              <label
+                className={cx(
+                  'inline-flex items-center gap-1.5',
+                  hasTestResults && !testingModels
+                    ? 'cursor-pointer'
+                    : 'cursor-default text-slate-400',
+                )}
+              >
+                <input
+                  type="checkbox"
+                  checked={hideUnavailable}
+                  disabled={!hasTestResults || testingModels}
+                  onChange={(event) =>
+                    setHideUnavailable(event.target.checked)
+                  }
+                  className="size-3.5 rounded accent-brand-600"
+                />
+                Hide unavailable
+              </label>
+            </div>
+
+            {selectedStatus?.detail && (
+              <p className="text-[11px] leading-relaxed text-slate-500">
+                {selectedStatus.detail}
+              </p>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Badge tone={statusMeta.tone} dot>
               <StatusIcon
                 className={cx(
@@ -536,7 +730,7 @@ export function AiAssistant({
               variant="secondary"
               size="sm"
               onClick={() => void checkConnection()}
-              disabled={refreshing}
+              disabled={refreshing || testingModels}
             >
               <RefreshCw
                 className={cx('size-4', refreshing && 'animate-spin')}
@@ -544,6 +738,38 @@ export function AiAssistant({
               />
               Refresh models
             </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void runAvailabilityTest()}
+              disabled={
+                testingModels ||
+                refreshing ||
+                connection.state !== 'connected' ||
+                testableModels.length === 0
+              }
+              title={
+                connection.state !== 'connected'
+                  ? 'Connect to Gemini first (Refresh models)'
+                  : 'Sends one tiny test prompt per listed model (sequential)'
+              }
+            >
+              {testingModels ? (
+                <LoaderCircle
+                  className="size-4 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Activity className="size-4" aria-hidden="true" />
+              )}
+              {testingModels ? 'Testing…' : 'Test availability'}
+            </Button>
+            {testingModels && (
+              <Button variant="ghost" size="sm" onClick={cancelAvailabilityTest}>
+                <Square className="size-3.5" aria-hidden="true" />
+                Stop
+              </Button>
+            )}
           </div>
         </div>
         <p
@@ -558,6 +784,33 @@ export function AiAssistant({
             </span>
           )}
         </p>
+        {testProgress && (
+          <p
+            role="status"
+            aria-live="polite"
+            className="mt-2 flex items-center gap-1.5 text-xs text-slate-500"
+          >
+            <LoaderCircle
+              className="size-3.5 animate-spin"
+              aria-hidden="true"
+            />
+            {testProgress}
+          </p>
+        )}
+        {testError && (
+          <div
+            role="alert"
+            className="mt-3 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-red-800"
+          >
+            <CircleAlert
+              className="mt-0.5 size-4 shrink-0"
+              aria-hidden="true"
+            />
+            <p className="min-w-0 text-xs leading-relaxed break-words">
+              {testError}
+            </p>
+          </div>
+        )}
       </Card>
 
       {/* ------------------------------------------------------ Quick actions */}
