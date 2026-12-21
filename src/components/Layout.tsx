@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   Bus,
   CalendarClock,
   CircleAlert,
@@ -10,7 +11,9 @@ import {
   LayoutDashboard,
   Plus,
   RotateCcw,
+  Search,
   ShieldAlert,
+  Smartphone,
   Upload,
   type LucideIcon,
 } from 'lucide-react'
@@ -70,6 +73,12 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: 'Incidents',
     icon: ClipboardList,
   },
+  {
+    id: 'reports',
+    label: 'Reports',
+    shortLabel: 'Reports',
+    icon: BarChart3,
+  },
 ]
 
 function Brand() {
@@ -100,13 +109,20 @@ interface LayoutProps {
   page: Page
   onNavigate: (page: Page) => void
   onNewTrip: () => void
+  onOpenSearch: () => void
   children: ReactNode
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
 }
 
 export function Layout({
   page,
   onNavigate,
   onNewTrip,
+  onOpenSearch,
   children,
 }: LayoutProps) {
   const data = useAppData()
@@ -118,6 +134,31 @@ export function Layout({
   const [backupError, setBackupError] = useState<string | null>(null)
   const [backupNotice, setBackupNotice] = useState<string | null>(null)
   const [justExported, setJustExported] = useState(false)
+  const [installPrompt, setInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null)
+
+  useEffect(() => {
+    const handleBeforeInstall = (event: Event) => {
+      // Keep the event so the "Install app" button can trigger it later.
+      event.preventDefault()
+      setInstallPrompt(event as BeforeInstallPromptEvent)
+    }
+    const handleInstalled = () => setInstallPrompt(null)
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall)
+    window.addEventListener('appinstalled', handleInstalled)
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall)
+      window.removeEventListener('appinstalled', handleInstalled)
+    }
+  }, [])
+
+  const handleInstall = async () => {
+    if (!installPrompt) return
+    const promptEvent = installPrompt
+    setInstallPrompt(null)
+    await promptEvent.prompt()
+    await promptEvent.userChoice
+  }
 
   useEffect(() => {
     if (!justExported) return
@@ -182,7 +223,7 @@ export function Layout({
   const confirmRestore = () => {
     if (!pendingBackup) return
     replaceAppData(pendingBackup.data)
-    const counts = `${pluralize(pendingBackup.data.trips.length, 'trip')}, ${pluralize(pendingBackup.data.vehicles.length, 'vehicle')}, ${pluralize(pendingBackup.data.drivers.length, 'driver')}, ${pluralize(pendingBackup.data.incidents.length, 'incident')} and ${pluralize(pendingBackup.data.handovers.length, 'handover note')}`
+    const counts = `${pluralize(pendingBackup.data.trips.length, 'trip')}, ${pluralize(pendingBackup.data.vehicles.length, 'vehicle')}, ${pluralize(pendingBackup.data.drivers.length, 'driver')}, ${pluralize(pendingBackup.data.incidents.length, 'incident')}, ${pluralize(pendingBackup.data.expenses.length, 'expense')}, ${pluralize(pendingBackup.data.sites.length, 'site')} and ${pluralize(pendingBackup.data.handovers.length, 'handover note')}`
     setPendingBackup(null)
     setBackupNotice(`Backup restored: ${counts}.`)
   }
@@ -226,7 +267,20 @@ export function Layout({
             <Brand />
           </div>
 
-          <p className="mt-9 mb-2 px-3 text-[11px] font-semibold tracking-[0.14em] text-brand-200/55 uppercase">
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            title="Search everything (Ctrl+K)"
+            className="mt-6 flex w-full items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-left text-sm font-medium text-brand-100/70 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <Search className="size-4 shrink-0 text-brand-200/70" aria-hidden="true" />
+            <span className="flex-1 truncate">Quick search</span>
+            <kbd className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] leading-none font-bold text-brand-100/70">
+              Ctrl K
+            </kbd>
+          </button>
+
+          <p className="mt-6 mb-2 px-3 text-[11px] font-semibold tracking-[0.14em] text-brand-200/55 uppercase">
             Workspace
           </p>
           <nav aria-label="Primary" className="flex flex-col gap-1">
@@ -278,6 +332,18 @@ export function Layout({
                 N
               </kbd>
             </button>
+
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={() => void handleInstall()}
+                title="Install Transport Assistant as an app"
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 text-sm font-semibold text-white transition-colors hover:bg-white/10"
+              >
+                <Smartphone className="size-4" aria-hidden="true" />
+                Install app
+              </button>
+            )}
 
             <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
               <div className="flex items-center gap-2 text-xs font-semibold text-white">
@@ -383,6 +449,26 @@ export function Layout({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              aria-label="Quick search"
+              title="Quick search (Ctrl+K)"
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+            >
+              <Search className="size-4.5" aria-hidden="true" />
+            </button>
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={() => void handleInstall()}
+                aria-label="Install app"
+                title="Install app"
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-brand-700 transition-colors hover:bg-brand-50"
+              >
+                <Smartphone className="size-4.5" aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onNewTrip}
@@ -518,7 +604,7 @@ export function Layout({
       <ConfirmDialog
         open={confirmReset}
         title="Reset demo data?"
-        message="This replaces all trips, vehicles, drivers, incidents, handover notes, route templates, fuel logs, maintenance items and the routine checklist with a fresh demo dataset dated today. Your current changes will be lost."
+        message="This replaces all trips, vehicles, drivers, incidents, handover notes, route templates, fuel logs, maintenance items, expenses, sites and the routine checklist with a fresh demo dataset dated today. Your current changes will be lost."
         confirmLabel="Reset data"
         onConfirm={handleReset}
         onCancel={() => setConfirmReset(false)}
@@ -617,6 +703,14 @@ export function Layout({
                   value={pendingBackup.data.maintenanceItems.length}
                 />
                 <RestoreCount
+                  label="Expenses"
+                  value={pendingBackup.data.expenses.length}
+                />
+                <RestoreCount
+                  label="Sites"
+                  value={pendingBackup.data.sites.length}
+                />
+                <RestoreCount
                   label="Routine tasks"
                   value={pendingBackup.data.routineTasks.length}
                 />
@@ -635,9 +729,9 @@ export function Layout({
               />
               <span>
                 Restoring replaces every trip, vehicle, driver, incident,
-                handover note, route template, fuel log, maintenance item and
-                routine checklist currently on this device with the contents of
-                this backup. This cannot be undone.
+                handover note, route template, fuel log, maintenance item,
+                expense, site and routine checklist currently on this device
+                with the contents of this backup. This cannot be undone.
               </span>
             </div>
           </div>

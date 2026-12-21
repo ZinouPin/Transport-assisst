@@ -13,3 +13,13 @@ createRoot(rootElement).render(
     <App />
   </StrictMode>,
 )
+
+// Offline PWA support: register the service worker in production builds only,
+// so the dev server is never affected by stale caches.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      // Offline support is optional; the app still works online.
+    })
+  })
+}

@@ -3,17 +3,20 @@ import { DATA_VERSION, DEFAULT_ROUTINE_TASKS } from '../data/seed'
 import type {
   AppData,
   Driver,
+  Expense,
   FuelLog,
   HandoverNote,
   Incident,
   MaintenanceItem,
   RouteTemplate,
   RoutineTask,
+  Site,
   Trip,
   Vehicle,
 } from '../types'
 import {
   DRIVER_STATUSES,
+  EXPENSE_CATEGORIES,
   INCIDENT_CATEGORIES,
   INCIDENT_SEVERITIES,
   INCIDENT_STATUSES,
@@ -50,6 +53,8 @@ export interface BackupFile {
   maintenanceItems: MaintenanceItem[]
   routineTasks: RoutineTask[]
   routineChecksByDate: Record<string, string[]>
+  expenses: Expense[]
+  sites: Site[]
 }
 
 export type BackupParseResult =
@@ -84,6 +89,8 @@ export function createBackupFile(data: AppData): BackupFile {
     maintenanceItems: data.maintenanceItems,
     routineTasks: data.routineTasks,
     routineChecksByDate: data.routineChecksByDate,
+    expenses: data.expenses,
+    sites: data.sites,
   }
 }
 
@@ -172,6 +179,9 @@ function validateTrip(value: unknown, path: string): string | null {
         return `${path}.documents.${key} must be true or false.`
       }
     }
+  }
+  if (value.siteId !== undefined && !isString(value.siteId)) {
+    return `${path}.siteId must be text.`
   }
   return null
 }
@@ -275,6 +285,51 @@ function validateRoutineTask(value: unknown, path: string): string | null {
   if (!isNonEmptyString(value.label)) {
     return `${path}.label must be non-empty text.`
   }
+  return null
+}
+
+function validateExpense(value: unknown, path: string): string | null {
+  if (!isRecord(value)) return `${path} must be an object.`
+  if (!isNonEmptyString(value.id)) return `${path}.id must be non-empty text.`
+  if (!isISODate(value.date)) {
+    return `${path}.date must be a valid date (YYYY-MM-DD).`
+  }
+  if (!isOneOf(EXPENSE_CATEGORIES, value.category)) {
+    return `${path}.category must be one of: ${EXPENSE_CATEGORIES.join(', ')}.`
+  }
+  if (!isString(value.vehicleId)) return `${path}.vehicleId must be text.`
+  if (!isString(value.tripId)) return `${path}.tripId must be text.`
+  if (
+    typeof value.amount !== 'number' ||
+    !Number.isFinite(value.amount) ||
+    value.amount < 0
+  ) {
+    return `${path}.amount must be a non-negative number.`
+  }
+  if (!isString(value.reference)) {
+    return `${path}.reference must be text.`
+  }
+  if (!isString(value.notes)) return `${path}.notes must be text.`
+  return null
+}
+
+function validateSite(value: unknown, path: string): string | null {
+  if (!isRecord(value)) return `${path} must be an object.`
+  if (!isNonEmptyString(value.id)) return `${path}.id must be non-empty text.`
+  if (!isNonEmptyString(value.name)) {
+    return `${path}.name must be non-empty text.`
+  }
+  if (!isString(value.address)) return `${path}.address must be text.`
+  if (!isString(value.contactName)) {
+    return `${path}.contactName must be text.`
+  }
+  if (!isString(value.contactPhone)) {
+    return `${path}.contactPhone must be text.`
+  }
+  if (!isString(value.instructions)) {
+    return `${path}.instructions must be text.`
+  }
+  if (!isString(value.notes)) return `${path}.notes must be text.`
   return null
 }
 
@@ -464,6 +519,20 @@ function validateUniqueness(
   if (duplicateRoutineId) {
     return `routineTasks[${duplicateRoutineId.index}].id duplicates "${duplicateRoutineId.value}".`
   }
+  const expenses = Array.isArray(root.expenses)
+    ? (root.expenses as Expense[])
+    : []
+  const duplicateExpenseId = findDuplicate(
+    expenses.map((expense) => expense.id),
+  )
+  if (duplicateExpenseId) {
+    return `expenses[${duplicateExpenseId.index}].id duplicates "${duplicateExpenseId.value}".`
+  }
+  const sites = Array.isArray(root.sites) ? (root.sites as Site[]) : []
+  const duplicateSiteId = findDuplicate(sites.map((site) => site.id))
+  if (duplicateSiteId) {
+    return `sites[${duplicateSiteId.index}].id duplicates "${duplicateSiteId.value}".`
+  }
   return null
 }
 
@@ -471,6 +540,7 @@ function normalizeBackupTrip(raw: Trip): Trip {
   return {
     ...raw,
     endTime: typeof raw.endTime === 'string' ? raw.endTime : '',
+    siteId: typeof raw.siteId === 'string' ? raw.siteId : '',
     documents: normalizeTripDocuments(raw.documents),
   }
 }
@@ -560,12 +630,16 @@ export function parseBackup(rawText: string): BackupParseResult {
       | 'fuelLogs'
       | 'maintenanceItems'
       | 'routineTasks'
+      | 'expenses'
+      | 'sites'
     validate: (item: unknown, path: string) => string | null
   }> = [
     { key: 'routeTemplates', validate: validateRouteTemplate },
     { key: 'fuelLogs', validate: validateFuelLog },
     { key: 'maintenanceItems', validate: validateMaintenanceItem },
     { key: 'routineTasks', validate: validateRoutineTask },
+    { key: 'expenses', validate: validateExpense },
+    { key: 'sites', validate: validateSite },
   ]
   for (const check of optionalCollections) {
     if (parsed[check.key] === undefined) continue
@@ -622,6 +696,10 @@ export function parseBackup(rawText: string): BackupParseResult {
         return DEFAULT_ROUTINE_TASKS.map((task) => ({ ...task }))
       })(),
       routineChecksByDate: normalizeRoutineChecks(parsed.routineChecksByDate),
+      expenses: Array.isArray(parsed.expenses)
+        ? (parsed.expenses as Expense[])
+        : [],
+      sites: Array.isArray(parsed.sites) ? (parsed.sites as Site[]) : [],
       lastSaveTimestamp: (parsed as { lastSaveTimestamp: string }).lastSaveTimestamp ?? '',
       saveStatus:
         (parsed as { saveStatus: 'error' | 'saved' | 'saving' }).saveStatus ?? 'saved',

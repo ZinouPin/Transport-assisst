@@ -3,6 +3,7 @@ export const TRIP_STATUSES = [
   'In Transit',
   'Delayed',
   'Completed',
+  'Cancelled',
 ] as const
 export type TripStatus = (typeof TRIP_STATUSES)[number]
 
@@ -76,6 +77,45 @@ export type MaintenanceServiceType = (typeof MAINTENANCE_SERVICE_TYPES)[number]
 export const MAINTENANCE_STATUSES = ['Upcoming', 'Overdue', 'Done'] as const
 export type MaintenanceStatus = (typeof MAINTENANCE_STATUSES)[number]
 
+export const EXPENSE_CATEGORIES = [
+  'Toll',
+  'Parking',
+  'Repair',
+  'Loading',
+  'Fine',
+  'Wash',
+  'Other',
+] as const
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number]
+
+export interface Expense {
+  id: string
+  /** Local date, YYYY-MM-DD. */
+  date: string
+  category: ExpenseCategory
+  /** Optional linked vehicle; empty string means none. */
+  vehicleId: string
+  /** Optional linked trip; empty string means none. */
+  tripId: string
+  amount: number
+  /** Receipt / reference number. */
+  reference: string
+  notes: string
+}
+
+export interface Site {
+  id: string
+  /** Site or customer name. */
+  name: string
+  /** Street address / city. */
+  address: string
+  contactName: string
+  contactPhone: string
+  /** Gate or delivery instructions. */
+  instructions: string
+  notes: string
+}
+
 export interface Trip {
   id: string
   /** Human-friendly Trip ID shown on the Dispatch Board, e.g. TRP-1041. */
@@ -94,6 +134,8 @@ export interface Trip {
   vehicleId: string
   status: TripStatus
   notes: string
+  /** Optional linked site/customer from the directory. Empty string means none. */
+  siteId?: string
   /** Paperwork / POD checklist. Missing values default to false. */
   documents: TripDocuments
 }
@@ -203,6 +245,8 @@ export interface AppData {
   maintenanceItems: MaintenanceItem[]
   routineTasks: RoutineTask[]
   routineChecksByDate: RoutineChecksByDate
+  expenses: Expense[]
+  sites: Site[]
   /** Last save timestamp (ISO string) or empty if never saved. */
   lastSaveTimestamp: string
   /** Save status: 'saved' | 'saving' | 'error'. */
@@ -211,7 +255,12 @@ export interface AppData {
   handoverDraft: string
 }
 
-export type Page = 'dashboard' | 'dispatch' | 'fleet' | 'incidents'
+export type Page =
+  | 'dashboard'
+  | 'dispatch'
+  | 'fleet'
+  | 'incidents'
+  | 'reports'
 
 export type Tone =
   | 'slate'

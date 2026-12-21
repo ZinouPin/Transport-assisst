@@ -19,6 +19,7 @@ export const TRIP_STATUS_TONE: Record<TripStatus, Tone> = {
   'In Transit': 'violet',
   Delayed: 'amber',
   Completed: 'green',
+  Cancelled: 'red',
 }
 
 export const VEHICLE_STATUS_TONE: Record<VehicleStatus, Tone> = {
@@ -240,6 +241,7 @@ export function countTripsByStatus(
     'In Transit': 0,
     Delayed: 0,
     Completed: 0,
+    Cancelled: 0,
   }
   for (const trip of trips) counts[trip.status] += 1
   return counts

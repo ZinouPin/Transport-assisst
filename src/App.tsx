@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Layout } from './components/Layout'
 import { PrintSheet } from './components/PrintSheet'
+import { QuickSearch } from './components/QuickSearch'
 import { TripFormModal } from './components/TripFormModal'
 import { useAppData } from './lib/store'
 import { Dashboard } from './pages/Dashboard'
 import { DispatchBoard } from './pages/DispatchBoard'
 import { FleetDrivers } from './pages/FleetDrivers'
 import { IncidentsHandover } from './pages/IncidentsHandover'
+import { Reports } from './pages/Reports'
 import type { Page } from './types'
 
 const TYPING_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
@@ -15,6 +17,7 @@ export default function App() {
   const data = useAppData()
   const [page, setPage] = useState<Page>('dashboard')
   const [quickTripOpen, setQuickTripOpen] = useState(false)
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false)
   const [dispatchKey, setDispatchKey] = useState(0)
   const [dirty, setDirty] = useState(false)
 
@@ -60,6 +63,23 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
+  // Ctrl+K / Cmd+K opens the global quick search from anywhere.
+  useEffect(() => {
+    const handleQuickSearchKey = (event: KeyboardEvent) => {
+      if (event.repeat || event.isComposing) return
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      if (event.key.toLowerCase() !== 'k') return
+      event.preventDefault()
+      setQuickSearchOpen((wasOpen) => {
+        if (wasOpen) return false
+        if (document.querySelector('[role="dialog"]')) return false
+        return true
+      })
+    }
+    window.addEventListener('keydown', handleQuickSearchKey)
+    return () => window.removeEventListener('keydown', handleQuickSearchKey)
+  }, [])
+
   // beforeunload protection: active when any form/modal or handover composer is dirty
   useEffect(() => {
     if (dirty) {
@@ -70,7 +90,7 @@ export default function App() {
     }
   }, [dirty])
 
-const handleQuickTripSaved = () => {
+  const handleQuickTripSaved = () => {
     setQuickTripOpen(false)
     setDispatchKey((key) => key + 1)
     setDirty(false)
@@ -79,16 +99,22 @@ const handleQuickTripSaved = () => {
 
   return (
     <>
-      <Layout page={page} onNavigate={navigate} onNewTrip={openQuickTrip}>
+      <Layout
+        page={page}
+        onNavigate={navigate}
+        onNewTrip={openQuickTrip}
+        onOpenSearch={() => setQuickSearchOpen(true)}
+      >
         {page === 'dashboard' && (
           <Dashboard onNavigate={navigate} onNewTrip={openQuickTrip} />
         )}
         {page === 'dispatch' && <DispatchBoard key={dispatchKey} />}
         {page === 'fleet' && <FleetDrivers />}
         {page === 'incidents' && <IncidentsHandover />}
+        {page === 'reports' && <Reports />}
       </Layout>
 
-      <PrintSheet data={data} />
+      {page !== 'reports' && <PrintSheet data={data} />}
 
       {quickTripOpen && (
         <TripFormModal
@@ -96,9 +122,17 @@ const handleQuickTripSaved = () => {
           drivers={data.drivers}
           vehicles={data.vehicles}
           trips={data.trips}
+          sites={data.sites}
           routeTemplates={data.routeTemplates}
           onClose={() => setQuickTripOpen(false)}
           onSaved={handleQuickTripSaved}
+        />
+      )}
+
+      {quickSearchOpen && (
+        <QuickSearch
+          onClose={() => setQuickSearchOpen(false)}
+          onNavigate={navigate}
         />
       )}
     </>

@@ -218,6 +218,7 @@ export function DispatchBoard() {
       trip,
       driversById.get(trip.driverId),
       vehiclesById.get(trip.vehicleId),
+      data.sites.find((site) => site.id === trip.siteId),
     )
     const ok = await copyTextToClipboard(message)
     if (ok) {
@@ -851,6 +852,7 @@ export function DispatchBoard() {
           drivers={data.drivers}
           vehicles={data.vehicles}
           trips={data.trips}
+          sites={data.sites}
           routeTemplates={data.routeTemplates}
           onClose={closeForm}
           onSaved={handleSaved}

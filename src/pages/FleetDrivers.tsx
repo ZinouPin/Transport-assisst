@@ -5,8 +5,10 @@ import {
   Download,
   FileDown,
   Fuel,
+  MapPin,
   Pencil,
   Plus,
+  Receipt,
   Search,
   Trash2,
   TriangleAlert,
@@ -18,10 +20,12 @@ import {
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { useUnsavedChanges } from '../lib/useUnsavedChanges'
 import { CsvImportModal } from '../components/CsvImportModal'
+import { ExpensesManager } from '../components/ExpensesManager'
 import {
   FuelLogFormModal,
   MaintenanceFormModal,
 } from '../components/FleetLogModals'
+import { SitesManager } from '../components/SitesManager'
 import { Field, FormAlert, Input, Select } from '../components/Form'
 import {
   Badge,
@@ -94,7 +98,13 @@ import {
   type Vehicle,
 } from '../types'
 
-type FleetTab = 'vehicles' | 'drivers' | 'fuel' | 'maintenance'
+type FleetTab =
+  | 'vehicles'
+  | 'drivers'
+  | 'fuel'
+  | 'maintenance'
+  | 'expenses'
+  | 'sites'
 
 function initials(name: string): string {
   return name
@@ -442,14 +452,14 @@ export function FleetDrivers() {
                 Add fuel log
               </Button>
             </>
-          ) : (
+          ) : tab === 'maintenance' ? (
             <>
               <Button onClick={() => setMaintenanceForm({ item: null })}>
                 <Plus className="size-4" aria-hidden="true" />
                 Add maintenance
               </Button>
             </>
-          )
+          ) : undefined
         }
       />
 
@@ -498,6 +508,20 @@ export function FleetDrivers() {
             label="Maintenance"
             count={data.maintenanceItems.length}
           />
+          <TabButton
+            active={tab === 'expenses'}
+            onClick={() => switchTab('expenses')}
+            icon={<Receipt className="size-4" aria-hidden="true" />}
+            label="Expenses"
+            count={data.expenses.length}
+          />
+          <TabButton
+            active={tab === 'sites'}
+            onClick={() => switchTab('sites')}
+            icon={<MapPin className="size-4" aria-hidden="true" />}
+            label="Sites"
+            count={data.sites.length}
+          />
         </div>
 
         <div className="relative sm:w-72">
@@ -516,7 +540,11 @@ export function FleetDrivers() {
                   ? 'Search name, phone or status'
                   : tab === 'fuel'
                     ? 'Search vehicle, station or notes'
-                    : 'Search vehicle, service or notes'
+                    : tab === 'maintenance'
+                      ? 'Search vehicle, service or notes'
+                      : tab === 'expenses'
+                        ? 'Search category, vehicle or notes'
+                        : 'Search site, address or contact'
             }
             aria-label={
               tab === 'vehicles'
@@ -525,7 +553,11 @@ export function FleetDrivers() {
                   ? 'Search drivers'
                   : tab === 'fuel'
                     ? 'Search fuel logs'
-                    : 'Search maintenance'
+                    : tab === 'maintenance'
+                      ? 'Search maintenance'
+                      : tab === 'expenses'
+                        ? 'Search expenses'
+                        : 'Search sites'
             }
             className="pr-9 pl-9"
           />
@@ -1622,6 +1654,12 @@ export function FleetDrivers() {
           )}
         </div>
       )}
+
+      {/* ---------------------------------------------------------- Expenses tab */}
+      {tab === 'expenses' && <ExpensesManager query={query} />}
+
+      {/* ------------------------------------------------------------- Sites tab */}
+      {tab === 'sites' && <SitesManager query={query} />}
 
       {/* -------------------------------------------------------------- Modals */}
       {vehicleForm && (

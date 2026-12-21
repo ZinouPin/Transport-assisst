@@ -2,9 +2,11 @@
 
 A modern, client-only operations dashboard for a fictional bus and shuttle
 operator, **Northline Transit**. It covers day-to-day dispatch work: trip
-scheduling, fleet and driver compliance, incident logging, shift handovers,
-CSV imports and exports, and JSON backups. Everything is saved in the browser
-(`localStorage`) and starts from realistic demo data dated relative to today.
+scheduling, fleet and driver compliance, fuel and maintenance tracking, expense
+and site directories, incident logging, shift handovers, monthly analytics,
+global quick search, CSV imports and exports, JSON backups, and offline PWA
+installation. Everything is saved in the browser (`localStorage`) and starts
+from realistic demo data dated relative to today.
 
 ## Features
 
@@ -17,9 +19,25 @@ CSV imports and exports, and JSON backups. Everything is saved in the browser
 - **Dispatch Board** — add, edit, delete, search and filter trips (Trip ID,
   date/time, from/to route, driver, vehicle, status, notes); change a trip's
   status directly from the board; export the trips currently shown to CSV.
+- **Global Quick Search** — press `Ctrl+K` (or `Cmd+K` on macOS) or use the
+  **Quick search** button in the sidebar/mobile header to search trips,
+  vehicles, drivers, sites, incidents and expenses from one palette. Use
+  `↑`/`↓` to move, `Enter` to jump to the matching page, and `Esc` to close.
 - **Fleet & Drivers** — manage vehicles (plate, make/model, type, status,
   insurance and inspection expiry) and drivers (name, phone, licence expiry,
-  status) with one-click status changes and document-expiry badges.
+  status) with one-click status changes and document-expiry badges. Additional
+  tabs cover **Fuel**, **Maintenance**, **Expenses** (tolls, parking, repairs,
+  loading, fines, washes with per-vehicle/trip links, filters, totals and CSV
+  export) and **Sites** (customer/site directory with address, contact, gate
+  instructions and CSV export).
+- **Saved site picker on trips** — choose a saved site/customer in the trip
+  form to fill the destination, append contact and gate instructions to notes,
+  and include those details in copied dispatch messages.
+- **Analytics & Monthly Reports** — pick a month and optional vehicle to see
+  KPIs (total trips, on-time rate, delayed count, fuel cost, average L/100 km,
+  maintenance & expenses cost), trips-by-status, trips-per-driver and
+  fuel/expense-cost-per-vehicle bar charts, plus **Export Monthly CSV** and
+  **Print Monthly Report** (A4-friendly print layout).
 - **Incidents & Handover** — log delays, breakdowns, accidents and route changes
   with category, severity and resolution status (resolution time is recorded
   automatically); export the incident log to CSV; write daily shift handover
@@ -39,6 +57,13 @@ CSV imports and exports, and JSON backups. Everything is saved in the browser
 - **Local persistence** — changes survive reloads and sync across open tabs. Use
   **Reset demo data** in the sidebar/mobile header to restore (or re-date) the
   demo dataset.
+- **Installable offline PWA** — the production build ships a web app manifest
+  and service worker (`public/manifest.webmanifest`, `public/sw.js`) that cache
+  the app shell and static assets, so the app keeps working offline after the
+  first load. When the browser offers installation, a subtle **Install app**
+  button appears in the sidebar and mobile header. The service worker is
+  registered only in production builds (`npm run build` + `npm run preview`);
+  `npm run dev` is unaffected.
 
 ## Tech stack
 
@@ -78,8 +103,9 @@ npm run typecheck  # tsc -b only
 ## Demo data & storage
 
 - Demo data is seeded on first visit from `src/data/seed.ts` (8 vehicles,
-  8 drivers, 11 trips, 6 incidents, 3 handover notes) with dates relative to
-  the day you first open the app.
+  8 drivers, 11 trips, 6 incidents, 3 handover notes, 3 route templates,
+  10 fuel logs, 6 maintenance items, 6 routine tasks, 8 expenses, 5 sites)
+  with dates relative to the day you first open the app.
 - State is persisted under the `localStorage` key
   `transport-assistant:data:v1`. Nothing is sent to a server.
 - Backup metadata (the last export time only) is stored separately under
@@ -90,9 +116,11 @@ npm run typecheck  # tsc -b only
   visible after search and filters, and open cleanly in Excel.
 - **Backups** download as `transport-assistant-backup-YYYY-MM-DD.json`. The file
   holds the schema version, export timestamp and the full trips, vehicles,
-  drivers, incidents and handovers collections. Import validates everything
+  drivers, incidents, handovers, route templates, fuel logs, maintenance,
+  routine tasks, expenses and sites collections. Import validates everything
   before offering to restore, so an invalid or unrelated JSON file is rejected
-  without changing your data.
+  without changing your data; older v1 backups without expenses/sites are
+  accepted with those collections defaulted to empty.
 - **CSV imports** accept UTF-8 CSV (BOM optional) with quoted fields and CRLF or
   LF line endings. Start from the blank template offered in each import modal:
   trips (`Trip ID, Date, Time, From, To, Driver, Vehicle, Status, Notes`),
@@ -109,16 +137,23 @@ npm run typecheck  # tsc -b only
 ## Project structure
 
 ```
+public/
+  manifest.webmanifest   PWA manifest
+  sw.js                  offline service worker (production only)
+  icons/                 192×192 and 512×512 PWA icons
 src/
-  App.tsx                page switching, quick New trip modal + N shortcut
-  index.css              Tailwind v4 entry + @theme design tokens
+  App.tsx                page switching, quick New trip modal, N and Ctrl+K shortcuts
+  index.css              Tailwind v4 entry + @theme design tokens + print rules
   types.ts               domain models and option lists
   data/seed.ts           date-relative demo dataset
   lib/                   date, CSV parse/export, CSV import validation, backup,
-                         handover summary, clipboard, insights, store, cx
+                         handover summary, clipboard, insights, analytics,
+                         store, cx
   components/            Layout, shared UI primitives, form controls,
-                         TripFormModal, CsvImportModal
-  pages/                 Dashboard, DispatchBoard, FleetDrivers, IncidentsHandover
+                         TripFormModal, CsvImportModal, ExpensesManager,
+                         SitesManager, QuickSearch, ReportPrintSheet
+  pages/                 Dashboard, DispatchBoard, FleetDrivers,
+                         IncidentsHandover, Reports
 start-app.bat            Windows launcher (portable Node + npm run dev)
 ```
 

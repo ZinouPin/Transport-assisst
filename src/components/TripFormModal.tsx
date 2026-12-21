@@ -24,6 +24,7 @@ import {
   TRIP_STATUSES,
   type Driver,
   type RouteTemplate,
+  type Site,
   type Trip,
   type TripStatus,
   type Vehicle,
@@ -41,6 +42,7 @@ export interface TripFormModalProps {
   drivers: readonly Driver[]
   vehicles: readonly Vehicle[]
   trips: readonly Trip[]
+  sites: readonly Site[]
   routeTemplates: readonly RouteTemplate[]
   onClose: () => void
   onSaved: (wasNew: boolean) => void
@@ -51,6 +53,7 @@ export function TripFormModal({
   drivers,
   vehicles,
   trips,
+  sites,
   routeTemplates,
   onClose,
   onSaved,
@@ -74,10 +77,14 @@ export function TripFormModal({
         : '',
     status: trip?.status ?? 'Scheduled',
     notes: trip?.notes ?? '',
+    siteId:
+      trip?.siteId && sites.some((site) => site.id === trip.siteId)
+        ? trip.siteId
+        : '',
     documents: trip?.documents
       ? normalizeTripDocuments(trip.documents)
       : emptyTripDocuments(),
-  }), [trip, drivers, vehicles])
+  }), [trip, drivers, vehicles, sites])
 
   const [form, setForm] = useState<TripInput>(() => ({
     ...initialForm,
@@ -102,6 +109,10 @@ export function TripFormModal({
           a.type.localeCompare(b.type) || a.plate.localeCompare(b.plate),
       ),
     [vehicles],
+  )
+  const sortedSites = useMemo(
+    () => sites.toSorted((a, b) => a.name.localeCompare(b.name)),
+    [sites],
   )
 
   const conflicts = useMemo(
@@ -178,6 +189,47 @@ export function TripFormModal({
     setTemplateNotice(`Applied route template "${template.name}".`)
   }
 
+  const applySite = (id: string) => {
+    if (!id) {
+      setField('siteId', '')
+      return
+    }
+    const site = sites.find((item) => item.id === id)
+    if (!site) return
+    const contact = [site.contactName, site.contactPhone]
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(' · ')
+    const detailLines = [
+      site.address.trim() ? `Address: ${site.address.trim()}` : '',
+      contact ? `Contact: ${contact}` : '',
+      site.instructions.trim()
+        ? `Gate/Delivery: ${site.instructions.trim()}`
+        : '',
+    ].filter(Boolean)
+    const addition = detailLines.join('\n')
+    setForm((previous) => {
+      const baseNotes = previous.notes.trim()
+      const notes =
+        addition && !baseNotes.includes(addition)
+          ? [baseNotes, addition].filter(Boolean).join('\n')
+          : previous.notes
+      return {
+        ...previous,
+        siteId: site.id,
+        to: site.name,
+        notes,
+      }
+    })
+    setPendingOverride(null)
+    setErrors((previous) => {
+      if (!('to' in previous)) return previous
+      const next = { ...previous }
+      delete next.to
+      return next
+    })
+  }
+
   const persist = (payload: TripInput) => {
     if (trip) {
       updateTrip(trip.id, payload)
@@ -239,6 +291,7 @@ export function TripFormModal({
       time: form.time,
       endTime,
       notes: form.notes.trim(),
+      siteId: form.siteId ?? '',
       documents: normalizeTripDocuments(form.documents),
     }
 
@@ -396,6 +449,29 @@ export function TripFormModal({
           )}
 
           <div className="grid gap-4 sm:grid-cols-6">
+            {sortedSites.length > 0 && (
+              <Field
+                label="Site / customer"
+                htmlFor="trip-site"
+                hint="Optional — sets the destination and adds site contact and gate instructions to notes."
+                className="sm:col-span-6"
+              >
+                <Select
+                  id="trip-site"
+                  value={form.siteId ?? ''}
+                  onChange={(event) => applySite(event.target.value)}
+                >
+                  <option value="">No saved site</option>
+                  {sortedSites.map((site) => (
+                    <option key={site.id} value={site.id}>
+                      {site.name}
+                      {site.address ? ` · ${site.address}` : ''}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+
             <Field
               label="From"
               htmlFor="trip-from"

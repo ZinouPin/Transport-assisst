@@ -4,6 +4,7 @@ import type {
   AppData,
   Driver,
   DriverStatus,
+  Expense,
   FuelLog,
   HandoverNote,
   Incident,
@@ -11,6 +12,7 @@ import type {
   MaintenanceItem,
   RouteTemplate,
   RoutineTask,
+  Site,
   Trip,
   TripDocuments,
   TripStatus,
@@ -34,6 +36,8 @@ export type RouteTemplateInput = Omit<RouteTemplate, 'id'>
 export type FuelLogInput = Omit<FuelLog, 'id'>
 export type MaintenanceItemInput = Omit<MaintenanceItem, 'id'>
 export type RoutineTaskInput = Omit<RoutineTask, 'id'>
+export type ExpenseInput = Omit<Expense, 'id'>
+export type SiteInput = Omit<Site, 'id'>
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -68,6 +72,7 @@ export function normalizeAppData(value: unknown): AppData | null {
       return {
         ...(legacy as unknown as Trip),
         endTime: typeof legacy.endTime === 'string' ? legacy.endTime : '',
+        siteId: typeof legacy.siteId === 'string' ? legacy.siteId : '',
         documents: normalizeTripDocuments(legacy.documents),
       }
     })
@@ -114,6 +119,10 @@ export function normalizeAppData(value: unknown): AppData | null {
       : [],
     routineTasks,
     routineChecksByDate,
+    expenses: Array.isArray(value.expenses)
+      ? (value.expenses as Expense[])
+      : [],
+    sites: Array.isArray(value.sites) ? (value.sites as Site[]) : [],
     lastSaveTimestamp: (value as { lastSaveTimestamp: string }).lastSaveTimestamp ?? '',
     saveStatus: (value as { saveStatus: 'error' | 'saved' | 'saving' }).saveStatus ?? 'saved',
     handoverDraft: (value as { handoverDraft: string }).handoverDraft ?? '',
@@ -287,6 +296,9 @@ export function deleteTrip(id: string): void {
     incidents: data.incidents.map((incident) =>
       incident.tripId === id ? { ...incident, tripId: '' } : incident,
     ),
+    expenses: data.expenses.map((expense) =>
+      expense.tripId === id ? { ...expense, tripId: '' } : expense,
+    ),
   })
 }
 
@@ -364,6 +376,9 @@ export function deleteVehicle(id: string): void {
     ),
     maintenanceItems: data.maintenanceItems.map((item) =>
       item.vehicleId === id ? { ...item, vehicleId: '' } : item,
+    ),
+    expenses: data.expenses.map((expense) =>
+      expense.vehicleId === id ? { ...expense, vehicleId: '' } : expense,
     ),
   })
 }
@@ -594,6 +609,55 @@ export function deleteMaintenanceItem(id: string): void {
   commit({
     ...data,
     maintenanceItems: data.maintenanceItems.filter((item) => item.id !== id),
+  })
+}
+
+/* ------------------------------------------------------ Expenses & sites */
+
+export function addExpense(input: ExpenseInput): Expense {
+  const expense: Expense = { ...input, id: newId('exp') }
+  commit({ ...data, expenses: [expense, ...data.expenses] })
+  return expense
+}
+
+export function updateExpense(id: string, patch: ExpenseInput): void {
+  commit({
+    ...data,
+    expenses: data.expenses.map((expense) =>
+      expense.id === id ? { ...expense, ...patch } : expense,
+    ),
+  })
+}
+
+export function deleteExpense(id: string): void {
+  commit({
+    ...data,
+    expenses: data.expenses.filter((expense) => expense.id !== id),
+  })
+}
+
+export function addSite(input: SiteInput): Site {
+  const site: Site = { ...input, id: newId('site') }
+  commit({ ...data, sites: [...data.sites, site] })
+  return site
+}
+
+export function updateSite(id: string, patch: SiteInput): void {
+  commit({
+    ...data,
+    sites: data.sites.map((site) =>
+      site.id === id ? { ...site, ...patch } : site,
+    ),
+  })
+}
+
+export function deleteSite(id: string): void {
+  commit({
+    ...data,
+    sites: data.sites.filter((site) => site.id !== id),
+    trips: data.trips.map((trip) =>
+      trip.siteId === id ? { ...trip, siteId: '' } : trip,
+    ),
   })
 }
 

@@ -1,4 +1,4 @@
-import type { Driver, Trip, TripStatus, Vehicle } from '../types'
+import type { Driver, Site, Trip, TripStatus, Vehicle } from '../types'
 import { TRIP_STATUSES } from '../types'
 import { formatDate } from './date'
 
@@ -152,6 +152,7 @@ export function buildDispatchMessage(
   trip: Trip,
   driver: Driver | undefined,
   vehicle: Vehicle | undefined,
+  site?: Site,
 ): string {
   const lines: string[] = []
   lines.push('NORTHLINE TRANSIT — TRIP DISPATCH')
@@ -171,6 +172,19 @@ export function buildDispatchMessage(
   lines.push(`Driver: ${driver ? driver.name : 'Unassigned'}`)
   lines.push(`Status: ${trip.status}`)
   lines.push(`Notes: ${trip.notes.trim() || 'None'}`)
+  if (site) {
+    lines.push('')
+    lines.push(`Site: ${site.name}`)
+    if (site.address) lines.push(`Site address: ${site.address}`)
+    const contact = [site.contactName, site.contactPhone]
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(' · ')
+    if (contact) lines.push(`Site contact: ${contact}`)
+    if (site.instructions.trim()) {
+      lines.push(`Site instructions: ${site.instructions.trim()}`)
+    }
+  }
   return lines.join('\n')
 }
 

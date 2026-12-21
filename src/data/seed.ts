@@ -3,12 +3,14 @@ import { emptyTripDocuments } from '../lib/tripDocs'
 import type {
   AppData,
   Driver,
+  Expense,
   FuelLog,
   HandoverNote,
   Incident,
   MaintenanceItem,
   RouteTemplate,
   RoutineTask,
+  Site,
   Trip,
   TripDocuments,
   Vehicle,
@@ -198,6 +200,7 @@ export function createSeedData(): AppData {
       vehicleId: 'veh-102',
       status: 'Completed',
       notes: 'On time. Light traffic on the airport expressway.',
+      siteId: 'site-01',
     },
     {
       id: 'trp-1042',
@@ -211,6 +214,7 @@ export function createSeedData(): AppData {
       vehicleId: 'veh-402',
       status: 'Completed',
       notes: 'Commuter express — 38 passengers, two stops skipped on request.',
+      siteId: 'site-03',
     },
     {
       id: 'trp-1043',
@@ -224,6 +228,7 @@ export function createSeedData(): AppData {
       vehicleId: 'veh-202',
       status: 'In Transit',
       notes: 'Coastal express service. 42 seats reserved by tour group.',
+      siteId: 'site-04',
     },
     {
       id: 'trp-1044',
@@ -277,6 +282,7 @@ export function createSeedData(): AppData {
       vehicleId: 'veh-401',
       status: 'Scheduled',
       notes: 'Staff shuttle — clinic partnership. Wheelchair access requested.',
+      siteId: 'site-05',
     },
     {
       id: 'trp-1048',
@@ -631,6 +637,141 @@ export function createSeedData(): AppData {
     },
   ]
 
+  const sites: Site[] = [
+    {
+      id: 'site-01',
+      name: 'Central Station',
+      address: '1 Central Plaza, Downtown',
+      contactName: 'Dispatch Desk',
+      contactPhone: '+1 (555) 014-1000',
+      instructions:
+        'Use Bay 3 for pickups and report to the dispatch window on arrival.',
+      notes: 'Main interchange — allow 10 min for passenger boarding.',
+    },
+    {
+      id: 'site-02',
+      name: 'Airport Terminal 2',
+      address: 'Airport Terminal 2, Arrivals Level',
+      contactName: 'Airport Operations',
+      contactPhone: '+1 (555) 014-2000',
+      instructions:
+        'Coach bay B — pickup at Door 4. Keep engine idling under 5 minutes.',
+      notes: 'Airside access permit required for curbside waiting.',
+    },
+    {
+      id: 'site-03',
+      name: 'Westfield Mall',
+      address: 'Westfield Mall, North Entrance',
+      contactName: 'Mall Security',
+      contactPhone: '+1 (555) 014-3000',
+      instructions:
+        'Drop-off at the North Entrance lay-by; check in with security for loading dock access.',
+      notes: 'Busy on weekends and market days.',
+    },
+    {
+      id: 'site-04',
+      name: 'Harbor Point',
+      address: 'Harbor Point Ferry Terminal, Pier 2',
+      contactName: 'Pier Supervisor',
+      contactPhone: '+1 (555) 014-4000',
+      instructions: 'Gate code 4821. Coach parking behind the terminal building.',
+      notes: 'Tide schedule may shift pier access.',
+    },
+    {
+      id: 'site-05',
+      name: 'Hillcrest Hospital',
+      address: 'Hillcrest Hospital, Main Entrance',
+      contactName: 'Reception Desk',
+      contactPhone: '+1 (555) 014-5000',
+      instructions:
+        'Use the hospital shuttle bay; wheelchair ramp required for all drop-offs.',
+      notes: 'Clinic partnership — staff shuttle every weekday.',
+    },
+  ]
+
+  const expenses: Expense[] = [
+    {
+      id: 'exp-01',
+      date: d(0),
+      category: 'Toll',
+      vehicleId: 'veh-202',
+      tripId: '',
+      amount: 24.5,
+      reference: 'TOL-88412',
+      notes: 'Harbor Bridge toll — coastal express.',
+    },
+    {
+      id: 'exp-02',
+      date: d(0),
+      category: 'Parking',
+      vehicleId: 'veh-402',
+      tripId: 'trp-1045',
+      amount: 18.0,
+      reference: 'PRK-2290',
+      notes: 'Airport short-stay coach bay.',
+    },
+    {
+      id: 'exp-03',
+      date: d(-3),
+      category: 'Repair',
+      vehicleId: 'veh-103',
+      tripId: '',
+      amount: 145.8,
+      reference: 'WS-4821',
+      notes: 'Brake valve parts — workshop ticket #4821.',
+    },
+    {
+      id: 'exp-04',
+      date: d(0),
+      category: 'Loading',
+      vehicleId: 'veh-101',
+      tripId: 'trp-1041',
+      amount: 60.0,
+      reference: 'LDG-1042',
+      notes: 'Baggage loading assistance at Central Station.',
+    },
+    {
+      id: 'exp-05',
+      date: d(-8),
+      category: 'Wash',
+      vehicleId: 'veh-102',
+      tripId: '',
+      amount: 35.0,
+      reference: 'WSH-7731',
+      notes: 'Depot wash bay — exterior and interior clean.',
+    },
+    {
+      id: 'exp-06',
+      date: d(-12),
+      category: 'Fine',
+      vehicleId: 'veh-402',
+      tripId: '',
+      amount: 90.0,
+      reference: 'CIT-5520',
+      notes: 'Parking fine — Airport Link Road lay-by.',
+    },
+    {
+      id: 'exp-07',
+      date: d(-18),
+      category: 'Toll',
+      vehicleId: 'veh-202',
+      tripId: '',
+      amount: 31.2,
+      reference: 'TOL-88190',
+      notes: 'Harbor Point truck stop toll.',
+    },
+    {
+      id: 'exp-08',
+      date: d(-25),
+      category: 'Other',
+      vehicleId: 'veh-301',
+      tripId: '',
+      amount: 120.0,
+      reference: 'INS-3021',
+      notes: 'Ramp sensor courier fee.',
+    },
+  ]
+
   const routineTasks: RoutineTask[] = DEFAULT_ROUTINE_TASKS.map((task) => ({
     ...task,
   }))
@@ -651,6 +792,8 @@ export function createSeedData(): AppData {
     maintenanceItems,
     routineTasks,
     routineChecksByDate,
+    expenses,
+    sites,
     lastSaveTimestamp: '',
     saveStatus: 'saved',
     handoverDraft: '',

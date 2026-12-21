@@ -7,11 +7,14 @@ upgrade a package, update the table below in the same change.
 ## Project at a glance
 
 Transport Assistant is a client-only operations MVP for a fictional bus and
-shuttle operator, **Northline Transit**. It has four modules: Dashboard,
-Dispatch Board, Fleet & Drivers, and Incidents & Handover. All state lives in
-the browser (`localStorage`) and starts from realistic demo data anchored to
-the current date. There is no backend, no router (page state lives in
-`src/App.tsx`), and no test framework.
+shuttle operator, **Northline Transit**. It has five modules: Dashboard,
+Dispatch Board, Fleet & Drivers (vehicles, drivers, fuel, maintenance, expenses
+and sites), Incidents & Handover, and Analytics & Monthly Reports. All state
+lives in the browser (`localStorage`) and starts from realistic demo data
+anchored to the current date. There is no backend, no router (page state lives
+in `src/App.tsx`), and no test framework. In production builds the app also
+registers a hand-written offline service worker (`public/sw.js`) and web app
+manifest (`public/manifest.webmanifest`) — no third-party PWA plugin.
 
 ## Stack — exact versions
 
@@ -102,14 +105,24 @@ Tooling used to build and verify: **Node.js 26.15.1 LTS (Lithium)**, **npm
 
 ```
 start-app.bat              Windows launcher (portable Node on PATH + npm.cmd run dev)
+public/
+  favicon.svg              App icon
+  manifest.webmanifest     PWA manifest (name, theme, icons)
+  sw.js                    Hand-written offline service worker (app shell cache)
+  icons/icon-192.png       Generated PWA icons (192, 512)
+  icons/icon-512.png
 src/
-  main.tsx                 createRoot + StrictMode
-  App.tsx                  page state ('dashboard' | 'dispatch' | 'fleet' | 'incidents'),
-                           quick New trip modal and N keyboard shortcut
-  index.css                Tailwind v4 entry, @theme tokens, base/component layers
+  main.tsx                 createRoot + StrictMode; registers /sw.js in PROD only
+  App.tsx                  page state ('dashboard' | 'dispatch' | 'fleet' |
+                           'incidents' | 'reports'), quick New trip modal, N and
+                           Ctrl+K/Cmd+K keyboard shortcuts
+  index.css                Tailwind v4 entry, @theme tokens, base/component layers,
+                           @media print rules
   types.ts                 domain types + const arrays (TRIP_STATUSES, …) and Tone
   data/seed.ts             createSeedData() — demo data anchored to today
   lib/
+    analytics.ts            currentMonth/formatMonthLabel, buildMonthlyReport(),
+                            buildMonthlyReportCsvRows(), formatCurrency()
     date.ts                local-date helpers + en-GB formatting
     csv.ts                 buildCsv / downloadCsv / parseCsv / downloadCsvTemplate
                            (BOM, CRLF, injection guard, RFC 4180 parser)
@@ -124,19 +137,30 @@ src/
     store.ts               localStorage-backed external store + all mutations
     cx.ts                  class name joiner
   components/
-    Layout.tsx             sidebar (lg+) / sticky tab header (mobile), backup
-                           export/import + confirm dialogs, reset flow
-    TripFormModal.tsx      shared Add/Edit trip form modal
+    Layout.tsx             sidebar (lg+) / sticky tab header (mobile), quick
+                           search trigger, PWA "Install app" button (when
+                           `beforeinstallprompt` fires), backup export/import +
+                           confirm dialogs, reset flow
+    TripFormModal.tsx      shared Add/Edit trip form modal (route templates +
+                           saved-site picker that fills destination/notes)
     CsvImportModal.tsx     reusable CSV picker + preview + confirm modal
+    ExpensesManager.tsx    Expenses & tolls tab: filters, totals, CSV, CRUD modal
+    SitesManager.tsx       Customer/sites directory tab: cards, CSV, CRUD modal
+    QuickSearch.tsx        Ctrl+K command palette across all modules
+    ReportPrintSheet.tsx   printable monthly report (portal to document.body)
+    FleetLogModals.tsx     Fuel and maintenance add/edit modals
+    RouteTemplatesModal.tsx saved route template manager
+    PrintSheet.tsx         daily dispatch print sheet
     ui.tsx                 Badge, Button, InlineStatusSelect, PageHeader, Modal,
                            ConfirmDialog, EmptyState, Card
     Form.tsx               Input, Select, Textarea, Field, FormAlert
   pages/
     Dashboard.tsx          today's counts, today's schedule, alert panel
     DispatchBoard.tsx      trips table/cards, search, filters, CSV export/import
-    FleetDrivers.tsx       vehicles & drivers tabs, modals, CSV import per tab
+    FleetDrivers.tsx       vehicles/drivers/fuel/maintenance/expenses/sites tabs
     IncidentsHandover.tsx  incident log + CSV, shift handover composer and
                            Copy handover summary
+    Reports.tsx            monthly KPIs, CSS charts, CSV export + print
 ```
 
 ### Data and persistence rules
@@ -145,7 +169,9 @@ src/
   arrays exported from there (e.g. `TRIP_STATUSES`). Do not duplicate literals.
 - Persistence key: `transport-assistant:data:v1` (constant `STORAGE_KEY` in
   `src/lib/store.ts`). One JSON blob holds `{ version, trips, vehicles, drivers,
-  incidents, handovers }`. `DATA_VERSION` is in `src/data/seed.ts`.
+  incidents, handovers, routeTemplates, fuelLogs, maintenanceItems, routineTasks,
+  routineChecksByDate, expenses, sites, … }`. `DATA_VERSION` is in
+  `src/data/seed.ts`.
 - If you change the seed shape or stored schema, bump `DATA_VERSION` and the
   key suffix together so stale browser data is replaced by fresh seed data.
 - All writes go through store actions (`addTrip`, `updateTrip`, `deleteTrip`,
@@ -163,9 +189,10 @@ src/
   a friendly error and must never modify existing state.
 - Backup file shape: `{ application, kind, version, exportedAt, trips, vehicles,
   drivers, incidents, handovers, routeTemplates, fuelLogs, maintenanceItems,
-  routineTasks, routineChecksByDate }`, filename
+  routineTasks, routineChecksByDate, expenses, sites }`, filename
   `transport-assistant-backup-YYYY-MM-DD.json` (the `exportedAt` is an ISO
-  timestamp; domain dates in the payload stay local strings).
+  timestamp; domain dates in the payload stay local strings). Old v1 backups
+  without `expenses`/`sites` are accepted and default to empty arrays.
 - Bulk CSV import actions never overwrite existing records: `importTrips`
   assigns the next free code when a requested one is taken, `importVehicles`
   skips existing plates (case-insensitive, stored uppercased), `importDrivers`
@@ -178,6 +205,8 @@ src/
   files show an inline error and leave data untouched.
 - Deleting a vehicle or driver unlinks it from trips and incidents instead of
   deleting those records. Deleting a trip unlinks incidents that referenced it.
+  Deleting a vehicle or trip also unlinks matching expenses (`vehicleId` /
+  `tripId` set to `''`); deleting a site clears `siteId` on linked trips.
 - Setting an incident to `Resolved` stamps `resolvedAt` (local
   `YYYY-MM-DDTHH:mm`); moving it back clears `resolvedAt`.
 - Dates are **local** strings: `YYYY-MM-DD` for dates, `HH:MM` for times,
@@ -188,7 +217,8 @@ src/
   `createSeedData()` again so the demo is re-anchored to the current date.
 - Demo set sizes to keep in mind for tests/examples: 11 trips (8 today), 8
   vehicles, 8 drivers, 6 incidents (4 unresolved), 3 handover notes, 3 route
-  templates, 10 fuel logs, 6 maintenance items, 6 routine tasks.
+  templates, 10 fuel logs, 6 maintenance items, 6 routine tasks, 8 expenses,
+  5 sites.
 
 ### Second-wave daily-workflow upgrade (items 1–11)
 
@@ -339,6 +369,86 @@ daily-workflow features to the existing Transport Assistant MVP.
   sanity.
 - **AGENTS.md and README.md**: Updated to document all new features, schema
   compatibility, tabs, print sheet, and routine checklist.
+
+### Third-wave feature packs (analytics, expenses/sites, search/PWA)
+
+Completed 2026-12-21. All new modal forms follow the `useUnsavedChanges`
+pattern: `initialForm` is a `useMemo` snapshot from the editing prop (never
+`[form]`), and `handleClose` calls
+`confirmDiscard(() => { reset(); onClose() }, () => {})`.
+
+#### Pack 1 — Analytics & Monthly Reports
+
+- **New `reports` page** (`src/pages/Reports.tsx`) in the sidebar/mobile nav
+  and `Page` union. Month selector (`type="month"`, defaults to current month)
+  and optional vehicle filter ("Whole fleet" by default).
+- **KPIs**: Total Trips, On-Time Rate % (completed / (completed + delayed)),
+  Delayed Count, Total Fuel Cost, Avg Fleet Fuel Consumption (L/100 km, from
+  `enrichFuelLogs()` measured fills), Maintenance & Expenses Cost.
+- **Charts** (pure CSS/SVG-free bars): trips by status incl. `Cancelled`, top
+  drivers bar chart, fuel & expense cost per vehicle stacked bar chart.
+- **Export Monthly CSV** (`monthly-report-YYYY-MM[-PLATE].csv` flattening via
+  `buildMonthlyReportCsvRows`) and **Print Monthly Report** (`ReportPrintSheet`
+  portalled to `document.body`; daily `PrintSheet` is skipped on the Reports
+  page so only the monthly sheet prints).
+- **New Trip status `Cancelled`** added to `TRIP_STATUSES`, `TRIP_STATUS_TONE`
+  (red) and `countTripsByStatus()`; existing backups with other statuses remain
+  valid.
+- **Logic** lives in `src/lib/analytics.ts` (`buildMonthlyReport`,
+  `formatCurrency`, `formatMonthLabel`, `currentMonth`, `parseMonth`).
+
+#### Pack 2 — Expenses & Tolls Log + Customer/Site Directory
+
+- **Expenses tab** in Fleet & Drivers (`src/components/ExpensesManager.tsx`):
+  fields Date, Category (`EXPENSE_CATEGORIES`: Toll, Parking, Repair, Loading,
+  Fine, Wash, Other), optional Vehicle, optional Trip, Amount, Receipt / Ref #,
+  Notes. Search (shared Fleet search), category + vehicle filters, total spend
+  summary cards, CSV export (`expenses-YYYY-MM-DD.csv`), full add/edit/delete
+  with confirmation. Store actions: `addExpense`, `updateExpense`,
+  `deleteExpense`.
+- **Sites tab** in Fleet & Drivers (`src/components/SitesManager.tsx`):
+  fields Site/Customer Name, Address/City, Contact Name, Contact Phone,
+  Gate/Delivery Instructions, Notes. Search, card grid with linked-trip count,
+  CSV export (`sites-YYYY-MM-DD.csv`), full CRUD. Store actions: `addSite`,
+  `updateSite`, `deleteSite`.
+- **Trip integration**: `Trip.siteId` optional link; selecting a saved site in
+  `TripFormModal` sets `to` to the site name and appends address, contact and
+  gate instructions to notes (without duplicating). `buildDispatchMessage()`
+  includes site name, address, contact and instructions when a linked site
+  exists (Dispatch Board copy message passes `data.sites`).
+- **Seed/backup**: 8 seed expenses and 5 seed sites; `AppData` gains `expenses`
+  and `sites`; `normalizeAppData` and `parseBackup` backfill missing arrays to
+  `[]`; backup export includes both collections and validation rejects
+  malformed rows with duplicate-ID checks.
+
+#### Pack 3 — Global Quick Search + Installable Offline PWA
+
+- **Quick Search** (`src/components/QuickSearch.tsx`): opened with `Ctrl+K` /
+  `Cmd+K` from anywhere (or the sidebar/mobile search button). Live searches
+  Trips (ID, route, notes), Vehicles (plate, model, type), Drivers (name,
+  phone), Sites (name, address, contact), Incidents (ref, title, category,
+  description) and Expenses (category, ref, notes, vehicle, trip). `↑`/`↓`
+  moves the highlight, `Enter` navigates to the item's page, `Esc` closes.
+  With an empty query it shows page shortcuts.
+- **PWA (zero third-party plugins)**: `public/manifest.webmanifest`
+  (standalone, theme `#101f45`, 192/512 PNG + SVG icons in `public/icons/`),
+  `public/sw.js` (precaches app shell, network-first navigations with cached
+  `index.html` fallback, cache-first static assets, cleans old caches), and
+  `<link rel="manifest">` + theme/apple metas in `index.html`. `src/main.tsx`
+  registers `/sw.js` only in production (`import.meta.env.PROD`), so dev is
+  unaffected.
+- **Install app button**: `Layout.tsx` listens for `beforeinstallprompt`,
+  stores the event, and shows a subtle "Install app" button in the sidebar and
+  mobile header (hidden until the browser offers installation). Clears on
+  `appinstalled`.
+
+#### Verification (third wave)
+
+- `npm run build` and `npm run lint` pass with zero errors and zero warnings.
+- `vite.config.ts` sets `build.chunkSizeWarningLimit: 600` so the single
+  offline PWA bundle stays warning-free (previously 500 kB default notice).
+- Legacy syntax scan (`forwardRef`, `bg-gradient-to-`, `outline-none`,
+  `tailwind.config`, `postcss.config`) remains clean.
 
 ## Commands
 
